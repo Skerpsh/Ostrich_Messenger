@@ -264,7 +264,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
         return "You're offline";
       }
 
-      if ((await checkPeerKey(deps.ownId, chat.user_id ?? "", chat.public_key ?? "")) === "changed") {
+      if ((await checkPeerKey(deps.ownId, chat.user_id ?? "", chat.public_key ?? "", chat.signing_key)) === "changed") {
         return `@${chat.username}'s security key has changed: compare the safety code in the chat menu first`;
       }
 

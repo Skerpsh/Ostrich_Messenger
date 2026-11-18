@@ -366,6 +366,17 @@ export function safetyCodeV2(
   return groups;
 }
 
+// The code to compare with someone: over both keys of each once they both
+// have a signing key, else over the public keys alone.
+export function safetyCodeWith(ownPrivate: Uint8Array, peerPublic: string, peerSigning?: string | null) {
+  return peerSigning
+    ? safetyCodeV2(
+        { publicKey: publicKeyOf(ownPrivate), signingKey: signingKeyOf(ownPrivate) },
+        { publicKey: peerPublic, signingKey: peerSigning },
+      )
+    : safetyCode(publicKeyOf(ownPrivate), peerPublic);
+}
+
 // --- messages ---
 
 // Chat keys by own private key, peer key and chat; forgotten on logout.

@@ -85,7 +85,13 @@ import {
 } from "@/features/chat/attachments";
 import { saveFile } from "@/platform/files";
 import { formatPresence, previewText } from "@/ui/format";
-import { chatTitle, isGroupDistrusted, MAX_GROUP_MEMBERS } from "@/features/groups/groups";
+import {
+  chatTitle,
+  groupMembersTrouble,
+  isGroupDistrusted,
+  MAX_GROUP_MEMBERS,
+  useGroupMembersVersion,
+} from "@/features/groups/groups";
 import { personaTag } from "@/features/rooms/persona";
 import { KEYBOARD_BEHAVIOR, useKeyboardShown } from "@/ui/keyboard";
 import { loadCachedMessages, saveCachedMessages } from "@/api/local-cache";
@@ -309,6 +315,10 @@ function ChatScreen({ chatId, focusId, look }: { chatId: string; focusId?: strin
   const ownId = user?.id;
   const peerId = chat?.user_id;
   const peerKey = chat?.public_key;
+  // The group's signed members, as groups.ts last checked them.
+  useGroupMembersVersion();
+  const membersTrouble = chat?.type === "group" ? groupMembersTrouble(chat.id) : null;
+  const peerSigningKey = chat?.signing_key ?? null;
 
   useEffect(() => {
     if (!ownId || !peerId || !peerKey) {
@@ -317,18 +327,18 @@ function ChatScreen({ chatId, focusId, look }: { chatId: string; focusId?: strin
 
     let current = true;
 
-    checkPeerKey(ownId, peerId, peerKey)
+    checkPeerKey(ownId, peerId, peerKey, peerSigningKey)
       .then((state) => current && setKeyChanged(state === "changed"))
       .catch(() => {});
 
     return () => {
       current = false;
     };
-  }, [ownId, peerId, peerKey]);
+  }, [ownId, peerId, peerKey, peerSigningKey]);
 
   const confirmPeerKey = async () => {
     if (ownId && peerId && peerKey) {
-      await acceptPeerKey(ownId, peerId, peerKey);
+      await acceptPeerKey(ownId, peerId, peerKey, peerSigningKey);
     }
 
     setKeyChanged(false);
@@ -2032,6 +2042,16 @@ function ChatScreen({ chatId, focusId, look }: { chatId: string; focusId?: strin
             </Reveal>
           </Appear>
         )}
+
+        <Reveal>
+          {group && membersTrouble && membersTrouble.kind !== "unsigned" ? (
+            <Text style={[styles.notice, { color: colors.danger }]}>
+              {membersTrouble.kind === "broken"
+                ? "This group's list of members does not check out: see the group's info."
+                : `${membersTrouble.usernames.map((u) => `@${u}`).join(", ")} ${membersTrouble.usernames.length === 1 ? "is" : "are"} listed here, but no admin added them.`}
+            </Text>
+          ) : null}
+        </Reveal>
 
         <Reveal>
           {chat && !crypto.canEncrypt && !composerBlocked ? (

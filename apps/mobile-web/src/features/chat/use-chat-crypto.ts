@@ -8,8 +8,7 @@ import {
   encryptGroupMessage,
   encryptMessage,
   isGroupMessage,
-  publicKeyOf,
-  safetyCode,
+  safetyCodeWith,
   type Decrypted,
   type MessageRef,
 } from "@/crypto/crypto";
@@ -35,7 +34,7 @@ export function showMessage(
   if (message.kind === "system") {
     return {
       status: "system",
-      text: systemText({ ...message, sender_username: message.sender_username ?? "…" }, ownId),
+      text: systemText({ ...message, chat_id: chat.id, sender_username: message.sender_username ?? "…" }, ownId),
     };
   }
 
@@ -87,6 +86,7 @@ export function useChatCrypto(chat: Chat | null) {
   // Rooms are keyed like groups (with the key the server hands out).
   const keyed = type === "group" || type === "room";
   const peerKey = chat?.public_key ?? null;
+  const peerSigningKey = chat?.signing_key ?? null;
   const epoch = chat?.key_epoch ?? 0;
   const username = chat?.username;
   // A new key makes unreadable messages readable: decrypt again.
@@ -133,8 +133,8 @@ export function useChatCrypto(chat: Chat | null) {
       // screen).
       safetyCode:
         type === "direct" && privateKey && peerKey
-          ? safetyCode(publicKeyOf(privateKey), peerKey)
+          ? safetyCodeWith(privateKey, peerKey, peerSigningKey)
           : null,
     };
-  }, [privateKey, peerKey, chatId, type, keyed, epoch, ownId, username, keysVersion]);
+  }, [privateKey, peerKey, peerSigningKey, chatId, type, keyed, epoch, ownId, username, keysVersion]);
 }
