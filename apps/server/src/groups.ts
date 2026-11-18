@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { db } from "./database.js";
+import { chainOrder, writeGone } from "./group-events.js";
 import type { ChatMessage } from "./messages.js";
 import { sendToChatMembers } from "./realtime.js";
 
@@ -10,14 +11,17 @@ export const MAX_GROUP_MEMBERS = 50;
 export type Role = "owner" | "admin" | "member";
 
 // What happened in a group, as its system message says.
-export type GroupEvent =
+// `seq`: the signed event of the change (group-events.ts), which the apps
+// show it from.
+export type GroupEvent = (
   | { type: "created" }
   | { type: "added"; users: { id: string; username: string }[] }
   | { type: "removed"; users: { id: string; username: string }[] }
   | { type: "left" }
   | { type: "role"; user: { id: string; username: string }; role: Role }
   | { type: "info" }
-  | { type: "owner"; user: { id: string; username: string } };
+  | { type: "owner"; user: { id: string; username: string } }
+) & { seq?: number };
 
 // Writes a system message (inside the caller's transaction); send it with
 // announceMessages() once committed.
@@ -83,20 +87,24 @@ export async function groupMembership(
 export const isAdmin = (role: Role | undefined) => role === "owner" || role === "admin";
 
 // Makes the longest-serving admin (else member) the owner, after the
-// owner left; returns them.
+// owner left; returns them. Longest-serving as the signed members say
+// (group-events.ts), which the apps check: else by when they joined.
 export async function handOverOwnership(client: PoolClient, chatId: string) {
+  const order = (await chainOrder(client, chatId)) ?? [];
   const heir = await client.query(
     `
     UPDATE chat_members SET role = 'owner'
     WHERE chat_id = $1 AND user_id = (
       SELECT user_id FROM chat_members
       WHERE chat_id = $1
-      ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at
+      ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END,
+               array_position($2::uuid[], user_id),
+               joined_at
       LIMIT 1
     )
     RETURNING user_id
     `,
-    [chatId],
+    [chatId, order],
   );
 
   if (heir.rows.length === 0) {
@@ -127,6 +135,8 @@ export async function leaveAllGroups(client: PoolClient, userId: string) {
   const remaining: string[] = [];
 
   for (const { chat_id: chatId, role } of groups.rows) {
+    await writeGone(client, chatId, userId);
+
     const empty = await client.query(
       "DELETE FROM chats WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM chat_members WHERE chat_id = $1) RETURNING id",
       [chatId],

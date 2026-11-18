@@ -388,6 +388,39 @@ export default async function authRoutes(server: FastifyInstance) {
     },
   );
 
+  // SIGNING KEY: the account's Ed25519 public key, which the apps make from
+  // its private key and sign group changes with (group-events.ts). Set once:
+  // the same key again is fine, another one is refused.
+  server.put<{ Body: { signing_key: string } }>(
+    "/api/auth/signing-key",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        body: {
+          type: "object",
+          required: ["signing_key"],
+          properties: { signing_key: { type: "string", pattern: "^[A-Za-z0-9+/]{43}=$" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await db.query(
+        `
+        UPDATE users SET signing_key = $2
+        WHERE id = $1 AND (signing_key IS NULL OR signing_key = $2)
+        `,
+        [request.user.id, request.body.signing_key],
+      );
+
+      if (result.rowCount === 0) {
+        return reply.status(409).send({ error: "This account has another signing key" });
+      }
+
+      return { saved: true };
+    },
+  );
+
   // UPGRADE KEYS: sets up encryption for an account from before it, from a
   // logged-in device. The raw OstrichID proves the user knows it.
   server.post<{ Body: { ostrich_id: string; keys: KeyMaterial } }>(

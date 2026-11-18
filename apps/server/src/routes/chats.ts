@@ -100,7 +100,7 @@ export default async function chatsRoutes(server: FastifyInstance) {
 
       const targetUser = await db.query(
         `
-        SELECT id, username, last_seen_at, show_presence, public_key,
+        SELECT id, username, last_seen_at, show_presence, public_key, signing_key,
                ${PROFILE_COLUMNS},
                ${blockedEitherWay("$2::uuid", "users.id")} AS blocked,
                EXISTS (
@@ -220,6 +220,7 @@ export default async function chatsRoutes(server: FastifyInstance) {
           avatar_id: otherUser.avatar_id,
           is_developer: otherUser.is_developer,
           public_key: otherUser.public_key,
+          signing_key: otherUser.signing_key,
           blocked: otherUser.blocked,
           ...presenceView(
             {
@@ -270,6 +271,7 @@ export default async function chatsRoutes(server: FastifyInstance) {
           -- The other member's key, to encrypt for them ("saved": the
           -- user's own).
           CASE WHEN chats.type = 'saved' THEN me.public_key ELSE peer.public_key END AS public_key,
+          CASE WHEN chats.type = 'saved' THEN me.signing_key ELSE peer.signing_key END AS signing_key,
           peer.avatar_id,
           COALESCE(peer.is_developer, FALSE) AS is_developer,
           chat_members.pinned_at IS NOT NULL AS pinned,
@@ -339,6 +341,7 @@ export default async function chatsRoutes(server: FastifyInstance) {
             users.username,
             users.last_seen_at,
             users.public_key,
+            users.signing_key,
             users.is_developer,
             users.read_receipts,
             other.last_read_at,
