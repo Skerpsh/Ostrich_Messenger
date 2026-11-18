@@ -12,6 +12,17 @@ import {
   MAX_GROUP_MEMBERS,
   type Role,
 } from "../groups.js";
+import {
+  addPayload,
+  appendEvent,
+  chainHead,
+  EVENT_SCHEMA,
+  memberEntry,
+  STALE,
+  UPDATE,
+  writeGone,
+  type SignedEvent,
+} from "../group-events.js";
 import type { ChatMessage } from "../messages.js";
 import { authenticate } from "../middleware/auth.js";
 import { sendToChatMembers, sendToUserSockets } from "../realtime.js";
@@ -82,6 +93,29 @@ class Refused extends Error {
   ) {
     super(message);
   }
+}
+
+// Stores the change's signed event (group-events.ts), or refuses it.
+async function recordEvent(...args: Parameters<typeof appendEvent>) {
+  const error = await appendEvent(...args);
+
+  if (error) {
+    throw new Refused(error === STALE ? 409 : 400, error);
+  }
+}
+
+// The members as a start event lists them, by id.
+async function startMembers(client: PoolClient, chatId: string) {
+  const rows = await client.query(
+    `
+    SELECT users.id, chat_members.role, users.public_key, users.signing_key
+    FROM chat_members JOIN users ON users.id = chat_members.user_id
+    WHERE chat_members.chat_id = $1
+    `,
+    [chatId],
+  );
+
+  return new Map(rows.rows.map((row) => [row.id.toLowerCase(), memberEntry(row)]));
 }
 
 // Runs a group change; a Refused answers with its status.
@@ -155,7 +189,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
     },
     async (request, reply) => {
       const result = await db.query(
-        `SELECT id, username, public_key, ${PROFILE_COLUMNS} FROM users WHERE LOWER(username) = LOWER($1) AND persona_of IS NULL`,
+        `SELECT id, username, public_key, signing_key, ${PROFILE_COLUMNS} FROM users WHERE LOWER(username) = LOWER($1) AND persona_of IS NULL`,
         [request.params.username],
       );
 
@@ -170,7 +204,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
   // CREATE a group: its id (chosen by the client, the encryption is bound
   // to it), the encrypted name, and the first key wrapped for every member
   // including the creator.
-  server.post<{ Body: { id: string; encrypted_info: string; keys: MemberKey[] } }>(
+  server.post<{ Body: { id: string; encrypted_info: string; keys: MemberKey[]; event?: SignedEvent } }>(
     "/api/groups",
     {
       preHandler: authenticate,
@@ -179,12 +213,12 @@ export default async function groupsRoutes(server: FastifyInstance) {
         body: {
           type: "object",
           required: ["id", "encrypted_info", "keys"],
-          properties: { id: UUID, encrypted_info: ENCRYPTED_INFO, keys: memberKeys },
+          properties: { id: UUID, encrypted_info: ENCRYPTED_INFO, keys: memberKeys, event: EVENT_SCHEMA },
         },
       },
     },
     async (request, reply) => {
-      const { id, encrypted_info, keys } = request.body;
+      const { id, encrypted_info, keys, event } = request.body;
       const me = request.user.id;
       const others = [...new Set(keys.map((k) => k.user_id.toLowerCase()))].filter((u) => u !== me.toLowerCase());
 
@@ -231,9 +265,11 @@ export default async function groupsRoutes(server: FastifyInstance) {
           [id, me, [me, ...others]],
         );
 
+        // Who is in it, signed by the creator.
+        await recordEvent(client, id, me, event, { type: "start", members: await startMembers(client, id) });
         await storeKeys(client, id, 1, me, keys);
 
-        return [await addSystemMessage(client, id, me, { type: "created" })];
+        return [await addSystemMessage(client, id, me, { type: "created", seq: 0 })];
       });
 
       if (!done) {
@@ -257,7 +293,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
       const result = await db.query(
         `
-        SELECT users.id, users.username, users.public_key, ${PROFILE_COLUMNS},
+        SELECT users.id, users.username, users.public_key, users.signing_key, ${PROFILE_COLUMNS},
                chat_members.role, chat_members.joined_at
         FROM chat_members
         JOIN users ON users.id = chat_members.user_id
@@ -269,6 +305,85 @@ export default async function groupsRoutes(server: FastifyInstance) {
       );
 
       return { members: result.rows };
+    },
+  );
+
+  // SIGNED MEMBERS: the group's events, which the apps check before they
+  // wrap its keys for anyone (group-events.ts).
+  server.get<{ Params: { chatId: string } }>(
+    "/api/chats/:chatId/events",
+    { preHandler: authenticate, schema: { params: chatParams } },
+    async (request, reply) => {
+      if (!(await groupMembership(request.params.chatId, request.user.id))) {
+        return reply.status(404).send({ error: "Group not found" });
+      }
+
+      const result = await db.query("SELECT seq, body, sig FROM group_events WHERE chat_id = $1 ORDER BY seq", [
+        request.params.chatId,
+      ]);
+
+      return { events: result.rows };
+    },
+  );
+
+  // An event of its own (owner, admins): the start of a group made before
+  // members were signed (who is in it now), or a signing key for a member
+  // who had none yet.
+  server.post<{ Params: { chatId: string }; Body: { event: SignedEvent } }>(
+    "/api/chats/:chatId/events",
+    {
+      preHandler: authenticate,
+      config: groupRateLimit,
+      schema: {
+        params: chatParams,
+        body: { type: "object", required: ["event"], properties: { event: EVENT_SCHEMA } },
+      },
+    },
+    async (request, reply) => {
+      const { chatId } = request.params;
+      const { event } = request.body;
+      const me = request.user.id;
+
+      const done = await change(reply, async (client) => {
+        await client.query("SELECT 1 FROM chats WHERE id = $1 FOR UPDATE", [chatId]);
+
+        const membership = await groupMembership(chatId, me, client);
+
+        if (!membership || !isAdmin(membership.role)) {
+          throw new Refused(403, "Only the group's admins can sign its members");
+        }
+
+        const [, , , , type, , payload] = event.body.split("\n");
+
+        if (type === "start") {
+          await recordEvent(client, chatId, me, event, { type: "start", members: await startMembers(client, chatId) });
+          return true;
+        }
+
+        const target = await client.query(
+          `
+          SELECT users.id, users.public_key, users.signing_key
+          FROM chat_members JOIN users ON users.id = chat_members.user_id
+          WHERE chat_members.chat_id = $1 AND chat_members.user_id::text = $2 AND users.signing_key IS NOT NULL
+          `,
+          [chatId, payload?.split(",")[0] ?? ""],
+        );
+
+        if (type !== "add" || target.rows.length === 0) {
+          throw new Refused(400, "This event is not for this change");
+        }
+
+        await recordEvent(client, chatId, me, event, { type: "add", payload: addPayload(target.rows[0]) });
+        return true;
+      });
+
+      if (!done) {
+        return;
+      }
+
+      await sendToChatMembers(chatId, { type: "chats_changed" });
+
+      return { saved: true };
     },
   );
 
@@ -307,8 +422,14 @@ export default async function groupsRoutes(server: FastifyInstance) {
     },
   );
 
-  server.post<{ Params: { chatId: string }; Body: { keys: { user_id: string; epoch: number; wrapped_key: string }[] } }>(
-    "/api/chats/:chatId/keys/share",
+  // Under a new path since members are signed: older apps, which wrapped
+  // for whoever this lists, no longer get here. `head`: the signed members
+  // the app checked are the group's latest.
+  server.post<{
+    Params: { chatId: string };
+    Body: { head: string; keys: { user_id: string; epoch: number; wrapped_key: string }[] };
+  }>(
+    "/api/chats/:chatId/keys/older",
     {
       preHandler: authenticate,
       config: groupRateLimit,
@@ -316,8 +437,9 @@ export default async function groupsRoutes(server: FastifyInstance) {
         params: chatParams,
         body: {
           type: "object",
-          required: ["keys"],
+          required: ["head", "keys"],
           properties: {
+            head: { type: "string", maxLength: 64 },
             keys: {
               type: "array",
               maxItems: 500,
@@ -337,6 +459,10 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
       if (!(await groupMembership(chatId, me))) {
         return reply.status(404).send({ error: "Group not found" });
+      }
+
+      if ((await chainHead(db, chatId))?.head !== request.body.head) {
+        return reply.status(409).send({ error: STALE });
       }
 
       // Only epochs the user has, to members, and never in place of a key
@@ -384,7 +510,10 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
   // ADD a member (admins), with the current key wrapped for them. The
   // older keys, for the history, come from the members' apps (keys/missing).
-  server.post<{ Params: { chatId: string }; Body: { user_id: string; wrapped_key: string; epoch: number } }>(
+  server.post<{
+    Params: { chatId: string };
+    Body: { user_id: string; wrapped_key: string; epoch: number; event?: SignedEvent };
+  }>(
     "/api/chats/:chatId/members",
     {
       preHandler: authenticate,
@@ -394,13 +523,18 @@ export default async function groupsRoutes(server: FastifyInstance) {
         body: {
           type: "object",
           required: ["user_id", "wrapped_key", "epoch"],
-          properties: { user_id: UUID, wrapped_key: WRAPPED_KEY, epoch: { type: "integer", minimum: 1 } },
+          properties: {
+            user_id: UUID,
+            wrapped_key: WRAPPED_KEY,
+            epoch: { type: "integer", minimum: 1 },
+            event: EVENT_SCHEMA,
+          },
         },
       },
     },
     async (request, reply) => {
       const { chatId } = request.params;
-      const { user_id: userId, wrapped_key, epoch } = request.body;
+      const { user_id: userId, wrapped_key, epoch, event } = request.body;
       const me = request.user.id;
 
       const done = await change(reply, async (client) => {
@@ -427,7 +561,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
         const user = await client.query(
           `
-          SELECT id, username FROM users
+          SELECT id, username, public_key, signing_key FROM users
           WHERE id = $1
             AND public_key IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = users.id AND blocked_id = $2)
@@ -452,11 +586,15 @@ export default async function groupsRoutes(server: FastifyInstance) {
           throw error;
         }
 
+        // With the keys the admin's app wrapped for: those the server has.
+        await recordEvent(client, chatId, me, event, { type: "add", payload: addPayload(user.rows[0]) });
         await storeKeys(client, chatId, epoch, me, [{ user_id: userId, wrapped_key }]);
         // Asked through the invite link: answered.
         await client.query("DELETE FROM group_join_requests WHERE chat_id = $1 AND user_id = $2", [chatId, userId]);
 
-        return [await addSystemMessage(client, chatId, me, { type: "added", users: user.rows })];
+        const [added] = user.rows.map(({ id, username }) => ({ id, username }));
+
+        return [await addSystemMessage(client, chatId, me, { type: "added", users: [added], seq: event!.seq })];
       });
 
       if (!done) {
@@ -476,7 +614,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
   // the longest-serving admin, else member); the last one out deletes it.
   server.delete<{
     Params: { chatId: string; userId: string };
-    Body: { epoch?: number; keys?: MemberKey[]; encrypted_info?: string } | undefined;
+    Body: { epoch?: number; keys?: MemberKey[]; encrypted_info?: string; event?: SignedEvent } | undefined;
   }>(
     "/api/chats/:chatId/members/:userId",
     {
@@ -493,6 +631,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
                 epoch: { type: "integer", minimum: 2 },
                 keys: memberKeys,
                 encrypted_info: ENCRYPTED_INFO,
+                event: EVENT_SCHEMA,
               },
             },
           ],
@@ -522,7 +661,12 @@ export default async function groupsRoutes(server: FastifyInstance) {
           if (!allowed) {
             throw new Refused(403, "You cannot remove this member");
           }
+
+          await recordEvent(client, chatId, me, rotation.event, { type: "remove", payload: userId.toLowerCase() });
         }
+
+        // Leaving needs no signature: it only takes access away.
+        const seq = leaving ? await writeGone(client, chatId, me) : rotation.event!.seq;
 
         const [removed] = await usernames(client, [userId]);
         await client.query("DELETE FROM chat_members WHERE chat_id = $1 AND user_id = $2", [chatId, userId]);
@@ -569,7 +713,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
             client,
             chatId,
             me,
-            leaving ? { type: "left" } : { type: "removed", users: removed ? [removed] : [] },
+            leaving ? { type: "left", seq } : { type: "removed", users: removed ? [removed] : [], seq },
           ),
         );
 
@@ -592,7 +736,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
   );
 
   // ROLE of a member (the owner makes admins).
-  server.put<{ Params: { chatId: string; userId: string }; Body: { role: "admin" | "member" } }>(
+  server.put<{ Params: { chatId: string; userId: string }; Body: { role: "admin" | "member"; event?: SignedEvent } }>(
     "/api/chats/:chatId/members/:userId/role",
     {
       preHandler: authenticate,
@@ -602,7 +746,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
         body: {
           type: "object",
           required: ["role"],
-          properties: { role: { type: "string", enum: ["admin", "member"] } },
+          properties: { role: { type: "string", enum: ["admin", "member"] }, event: EVENT_SCHEMA },
         },
       },
     },
@@ -626,6 +770,10 @@ export default async function groupsRoutes(server: FastifyInstance) {
           throw new Refused(400, "This member's role cannot be changed");
         }
 
+        await recordEvent(client, chatId, me, request.body.event, {
+          type: "role",
+          payload: `${userId.toLowerCase()},${role}`,
+        });
         await client.query("UPDATE chat_members SET role = $3 WHERE chat_id = $1 AND user_id = $2", [
           chatId,
           userId,
@@ -634,7 +782,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
         const [user] = await usernames(client, [userId]);
 
-        return [await addSystemMessage(client, chatId, me, { type: "role", user, role: role as Role })];
+        return [await addSystemMessage(client, chatId, me, { type: "role", user, role: role as Role, seq: request.body.event!.seq })];
       });
 
       if (!done) {
@@ -726,7 +874,10 @@ export default async function groupsRoutes(server: FastifyInstance) {
   // NEW KEY for a group: the next epoch, wrapped for every member, and the
   // info encrypted with it. Admins may make one at any time; any member
   // when the group needs one (someone left).
-  server.post<{ Params: { chatId: string }; Body: { epoch: number; keys: MemberKey[]; encrypted_info: string } }>(
+  server.post<{
+    Params: { chatId: string };
+    Body: { epoch: number; keys: MemberKey[]; encrypted_info: string; head?: string };
+  }>(
     "/api/chats/:chatId/keys",
     {
       preHandler: authenticate,
@@ -736,13 +887,18 @@ export default async function groupsRoutes(server: FastifyInstance) {
         body: {
           type: "object",
           required: ["epoch", "keys", "encrypted_info"],
-          properties: { epoch: { type: "integer", minimum: 2 }, keys: memberKeys, encrypted_info: ENCRYPTED_INFO },
+          properties: {
+            epoch: { type: "integer", minimum: 2 },
+            keys: memberKeys,
+            encrypted_info: ENCRYPTED_INFO,
+            head: { type: "string", maxLength: 64 },
+          },
         },
       },
     },
     async (request, reply) => {
       const { chatId } = request.params;
-      const { epoch, keys, encrypted_info } = request.body;
+      const { epoch, keys, encrypted_info, head } = request.body;
       const me = request.user.id;
 
       const done = await change(reply, async (client) => {
@@ -752,6 +908,15 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
         if (!membership || !(isAdmin(membership.role) || membership.rotation_needed)) {
           throw new Refused(403, "Only admins can change the group key now");
+        }
+
+        // Wrapped for the signed members the app checked, the latest ones.
+        if (head === undefined) {
+          throw new Refused(400, UPDATE);
+        }
+
+        if ((await chainHead(client, chatId))?.head !== head) {
+          throw new Refused(409, STALE);
         }
 
         if (epoch !== membership.key_epoch + 1 || epochOf(encrypted_info) !== epoch) {
@@ -997,7 +1162,7 @@ export default async function groupsRoutes(server: FastifyInstance) {
 
       const result = await db.query(
         `
-        SELECT users.id, users.username, users.public_key, ${PROFILE_COLUMNS}, r.created_at
+        SELECT users.id, users.username, users.public_key, users.signing_key, ${PROFILE_COLUMNS}, r.created_at
         FROM group_join_requests r
         JOIN users ON users.id = r.user_id
         WHERE r.chat_id = $1
