@@ -4,6 +4,7 @@ package main
 // (see the description there; keep them in step).
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,6 +35,8 @@ var (
 	privateKeyAAD = []byte("ostrich/v1 private-key")
 	chatInfo      = []byte("ostrich/v1 chat")
 	safetyInfo    = []byte("ostrich/v1 safety")
+	safetyInfoV2  = []byte("ostrich/v2 safety")
+	signingInfo   = []byte("ostrich/v1 signing")
 	attachmentAAD = []byte("ostrich/v1 attachment")
 )
 
@@ -284,6 +287,60 @@ func safetyCode(publicKeyA, publicKeyB string) ([]string, error) {
 	}
 
 	return groups, nil
+}
+
+// safetyCodeV2 is the same over both keys of each (encryption and
+// signing): comparing it also shows that no signing key was swapped.
+func safetyCodeV2(publicKeyA, signingKeyA, publicKeyB, signingKeyB string) ([]string, error) {
+	keys := []string{publicKeyA, signingKeyA, publicKeyB, signingKeyB}
+
+	if publicKeyB < publicKeyA {
+		keys = []string{publicKeyB, signingKeyB, publicKeyA, signingKeyA}
+	}
+
+	input := append([]byte{}, safetyInfoV2...)
+
+	for _, key := range keys {
+		raw, err := base64.StdEncoding.DecodeString(key)
+		if err != nil {
+			return nil, err
+		}
+
+		input = append(input, raw...)
+	}
+
+	hash := sha256.Sum256(input)
+	groups := make([]string, 8)
+
+	for i := range groups {
+		groups[i] = fmt.Sprintf("%05d", binary.BigEndian.Uint32(hash[i*4:])%100000)
+	}
+
+	return groups, nil
+}
+
+// --- signing ---
+
+// The account's Ed25519 key, made from its private key (so every device has
+// it): it signs the changes to a group's members (group_chain.go).
+func signingKeyPair(privateKey []byte) ed25519.PrivateKey {
+	return ed25519.NewKeyFromSeed(hkdf32(privateKey, nil, signingInfo))
+}
+
+// signingKeyOf is base64 of the account's signing public key.
+func signingKeyOf(privateKey []byte) string {
+	return base64.StdEncoding.EncodeToString(signingKeyPair(privateKey).Public().(ed25519.PublicKey))
+}
+
+func signWith(privateKey, data []byte) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(signingKeyPair(privateKey), data))
+}
+
+func signatureValid(signingKey string, data []byte, signature string) bool {
+	key, err := base64.StdEncoding.DecodeString(signingKey)
+	sig, err2 := base64.StdEncoding.DecodeString(signature)
+
+	return err == nil && err2 == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, data, sig)
 }
 
 var errNoPeerKey = errors.New("the other user has not set up encryption yet (they need to open the updated Ostrich once)")

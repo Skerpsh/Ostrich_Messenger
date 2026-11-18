@@ -76,5 +76,59 @@
     "user_id": "708324f0-3be4-4319-a3e2-8c87b39c24ce",
     "json": "{\"v\":1,\"look\":{\"theme\":\"light\",\"accent\":\"teal\",\"preferences\":{\"textSize\":\"large\"}},\"chats\":{\"x\":{\"accent\":\"pink\"}}}",
     "encrypted": "s1:XK1iEZ5dunzwpfAhfQWm9Qih0NcikMrzR9uuYVSEV/TrRZZb41eziTAOfkLKilY8EwNLQdSuI3BttkXqVPNZ/lV3fO1Scwdw26RIeZQVA4Hp6qDGQA5iuLkOKRW2ykO0XhbCQV0W/kfbwmI2ISDmbweFjymFxJGztdFNSl256QZ6u7V3Lf4ouM0F0t2nUNedXq4XkmkEULgLHcw="
+  },
+  "group_chain": {
+    "comment": "Signed group members (group-chain.ts, apps/cli/group_chain.go): A starts with B, adds C, makes B an admin and is gone (the server's unsigned event: B becomes the owner), B removes C. private_key_c: byte i = (i*53+7) mod 256.",
+    "private_key_c": "BzxxptsQRXqv5BlOg7jtIleMwfYrYJXK/zRpntMIPXI=",
+    "member_id_c": "3c4d5e6f-7a8b-4c9d-8e0f-a1b2c3d4e5f6",
+    "signing_key_a": "vrZPz7HZydDBXYlYxANAiGpZuNG4B5yOlhl+sz8ba3c=",
+    "signing_key_b": "611CCUDMcxWAD2y446XTJGO+r7/qcr02wJ/I80BaFD0=",
+    "signing_key_c": "VHZsz3CPpB7dT6UEWrKnqCpjmrIJgPiZwlzInf7Th3Q=",
+    "events": [
+      {
+        "seq": 0,
+        "body": "ostrich/v1 group event\n9d8e7f60-5a4b-4c3d-9e2f-1a0b9c8d7e6f\n0\n\nstart\n708324f0-3be4-4319-a3e2-8c87b39c24ce\n708324f0-3be4-4319-a3e2-8c87b39c24ce,owner,SI2+UJS5+l0yDfaG1GMo7agvGw/5hkwmX9Fq3LHOthk=,vrZPz7HZydDBXYlYxANAiGpZuNG4B5yOlhl+sz8ba3c=;7a1c3e5f-2b4d-4e6f-8a0b-1c2d3e4f5a6b,member,jCFF1FZwqZSqKQpnfnIuzl1LOml3kt6cTn75F6hEFRw=,611CCUDMcxWAD2y446XTJGO+r7/qcr02wJ/I80BaFD0=",
+        "sig": "APYgtCKFLzjcwMFxXr5NEchV99u0p8jJAhm2HWGGfEYGqvsitMblaixP9m15m7cCUPk9nrE0SEyijPOXKPxIBw=="
+      },
+      {
+        "seq": 1,
+        "body": "ostrich/v1 group event\n9d8e7f60-5a4b-4c3d-9e2f-1a0b9c8d7e6f\n1\n1q2zpq2t6qvxmosxoYIFqoODFLHUfxfa4/mnr/+VlfI=\nadd\n708324f0-3be4-4319-a3e2-8c87b39c24ce\n3c4d5e6f-7a8b-4c9d-8e0f-a1b2c3d4e5f6,Ix0vR4ClO401HTyB6ni86NtHiAbzl6KbN2g7elSN6hQ=,VHZsz3CPpB7dT6UEWrKnqCpjmrIJgPiZwlzInf7Th3Q=",
+        "sig": "VNRAutfpt30o+piMO2uUzvkPW+8wrpnNUoYpHl0zn3XY9P/vwuxsOmb6RbXKsO16he+KCn07MFdE06rvRobnBA=="
+      },
+      {
+        "seq": 2,
+        "body": "ostrich/v1 group event\n9d8e7f60-5a4b-4c3d-9e2f-1a0b9c8d7e6f\n2\nrf32JPbfLk5OGwiPMpt51Jjz6EwkY74GPw0WKkbn4Io=\nrole\n708324f0-3be4-4319-a3e2-8c87b39c24ce\n7a1c3e5f-2b4d-4e6f-8a0b-1c2d3e4f5a6b,admin",
+        "sig": "o6eOoOlUYjMVC91Wvt1u539+kCQGWwz6kNhLCLVRdSYJJZh8GnmFFk2suNlW2JZWN0E+c6Dq+AHOtCqZFNbbBg=="
+      },
+      {
+        "seq": 3,
+        "body": "ostrich/v1 group event\n9d8e7f60-5a4b-4c3d-9e2f-1a0b9c8d7e6f\n3\nf6kAsA/v47ZVf21MuEs86IjKMWvcjsOikHrer/ViHRM=\ngone\n708324f0-3be4-4319-a3e2-8c87b39c24ce\n",
+        "sig": ""
+      },
+      {
+        "seq": 4,
+        "body": "ostrich/v1 group event\n9d8e7f60-5a4b-4c3d-9e2f-1a0b9c8d7e6f\n4\noqmyN8yEpymNtjUPYE+PH7G5Q8tcBGmZvieXr1RiIEU=\nremove\n7a1c3e5f-2b4d-4e6f-8a0b-1c2d3e4f5a6b\n3c4d5e6f-7a8b-4c9d-8e0f-a1b2c3d4e5f6",
+        "sig": "CMCuXb97ZuvCq+alQIa8U62uliVdkZ5rzjWmFiz7T31BApP8BeYQoHlH6D5X3EiamxkYi8LQ1PWowIhxyaFQBg=="
+      }
+    ],
+    "head": "MlUSaez7+Zx8Nwb1Dy1WYdRldBHB9g5YrKinyXdo2pM=",
+    "final_members": [
+      {
+        "id": "7a1c3e5f-2b4d-4e6f-8a0b-1c2d3e4f5a6b",
+        "role": "owner",
+        "publicKey": "jCFF1FZwqZSqKQpnfnIuzl1LOml3kt6cTn75F6hEFRw=",
+        "signingKey": "611CCUDMcxWAD2y446XTJGO+r7/qcr02wJ/I80BaFD0="
+      }
+    ],
+    "safety_code_v2": [
+      "36193",
+      "29849",
+      "15175",
+      "46752",
+      "16437",
+      "04228",
+      "47495",
+      "72700"
+    ]
   }
 }

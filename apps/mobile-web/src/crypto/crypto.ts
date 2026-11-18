@@ -84,7 +84,7 @@
 // guessed from the auth key or from anything the server stores.
 
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
-import { x25519 } from "@noble/curves/ed25519.js";
+import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -94,6 +94,8 @@ const SALT = utf8("ostrich/v1");
 const PRIVATE_KEY_AAD = utf8("ostrich/v1 private-key");
 const CHAT_INFO = utf8("ostrich/v1 chat");
 const SAFETY_INFO = utf8("ostrich/v1 safety");
+const SAFETY_INFO_V2 = utf8("ostrich/v2 safety");
+const SIGNING_INFO = utf8("ostrich/v1 signing");
 const ATTACHMENT_AAD = utf8("ostrich/v1 attachment");
 const GROUP_WRAP_INFO = utf8("ostrich/v1 group key-wrap");
 const LINK_INFO = "ostrich/v1 device link";
@@ -266,6 +268,31 @@ export function publicKeyOf(privateKey: Uint8Array) {
   return toBase64(x25519.getPublicKey(privateKey));
 }
 
+// --- signing ---
+
+// The account's Ed25519 key, made from its private key (so every device has
+// it): it signs the changes to a group's members (group-chain.ts).
+function signingSeed(privateKey: Uint8Array) {
+  return hkdf(sha256, privateKey, new Uint8Array(0), SIGNING_INFO, 32);
+}
+
+// base64 of the account's signing public key.
+export function signingKeyOf(privateKey: Uint8Array) {
+  return toBase64(ed25519.getPublicKey(signingSeed(privateKey)));
+}
+
+export function sign(privateKey: Uint8Array, data: Uint8Array) {
+  return toBase64(ed25519.sign(data, signingSeed(privateKey)));
+}
+
+export function signatureValid(signingKey: string, data: Uint8Array, signature: string) {
+  try {
+    return ed25519.verify(fromBase64(signature), data, fromBase64(signingKey));
+  } catch {
+    return false;
+  }
+}
+
 // --- linking a device ---
 
 // The new device's one-time key pair; the public key goes in its QR code.
@@ -310,6 +337,25 @@ export function openLinkSeal(linkPrivate: Uint8Array, sealerPublic: string, seal
 export function safetyCode(publicKeyA: string, publicKeyB: string): string[] {
   const [first, second] = [publicKeyA, publicKeyB].sort();
   const hash = sha256(concat(SAFETY_INFO, concat(fromBase64(first), fromBase64(second))));
+  const view = new DataView(hash.buffer, hash.byteOffset, hash.byteLength);
+  const groups: string[] = [];
+
+  for (let i = 0; i < 8; i++) {
+    groups.push(String(view.getUint32(i * 4) % 100000).padStart(5, "0"));
+  }
+
+  return groups;
+}
+
+// The same with both keys of each (encryption and signing): comparing it
+// also shows that the server has not swapped the signing keys.
+export function safetyCodeV2(
+  a: { publicKey: string; signingKey: string },
+  b: { publicKey: string; signingKey: string },
+): string[] {
+  const [first, second] = [a, b].sort((x, y) => (x.publicKey < y.publicKey ? -1 : x.publicKey > y.publicKey ? 1 : 0));
+  const keys = [first.publicKey, first.signingKey, second.publicKey, second.signingKey].map(fromBase64);
+  const hash = sha256(keys.reduce(concat, SAFETY_INFO_V2));
   const view = new DataView(hash.buffer, hash.byteOffset, hash.byteLength);
   const groups: string[] = [];
 
