@@ -23,18 +23,21 @@ import {
   getJoinRequests,
   makeInvite,
   removeInvite,
-  setGroupRole,
   type Chat,
   type GroupMember,
   type JoinRequest,
 } from "@/api/api";
 import { inviteLink } from "@/api/links";
 import { uploadAttachment } from "@/features/chat/attachments";
-import { publicKeyOf, safetyCode } from "@/crypto/crypto";
+import { safetyCodeWith } from "@/crypto/crypto";
 import {
   addGroupMember,
+  checkGroupMembers,
   groupInfo,
+  groupMembersTrouble,
   isGroupDistrusted,
+  setMemberRole,
+  useGroupMembersVersion,
   MAX_GROUP_MEMBERS,
   removeGroupMember,
   rotateGroupKey,
@@ -83,6 +86,19 @@ export default function GroupInfo({
 
   const info = groupInfo(chat);
   const admin = chat.role === "owner" || chat.role === "admin";
+
+  // Who is in the group, as the signed members say (groups.ts): checked
+  // again whenever the list changes.
+  useGroupMembersVersion();
+  const trouble = groupMembersTrouble(chat.id);
+  const ownId = me?.id;
+  const ownKey = me?.privateKey;
+
+  useEffect(() => {
+    if (ownId && ownKey) {
+      checkGroupMembers(withToken, { id: ownId, privateKey: ownKey }, chat.id);
+    }
+  }, [members, chat.id, ownId, ownKey, withToken]);
 
   const [name, setName] = useState(info?.name ?? "");
   const [username, setUsername] = useState("");
@@ -188,7 +204,7 @@ export default function GroupInfo({
       return;
     }
 
-    const state = await checkPeerKey(me.id, member.id, member.public_key);
+    const state = await checkPeerKey(me.id, member.id, member.public_key, member.signing_key);
     setCodeFor({ member, changed: state === "changed" });
   };
 
@@ -246,6 +262,18 @@ export default function GroupInfo({
             leaves. Members share that key, so compare safety codes with those you need to be
             sure of.
           </Text>
+
+          <Reveal>
+            {trouble ? (
+              <Text style={[styles.note, { color: trouble.kind === "unsigned" ? colors.muted : colors.danger }]}>
+                {trouble.kind === "broken"
+                  ? "This group's list of members does not check out: a change in it was not made by an admin. Its key is not shared with anyone from this device."
+                  : trouble.kind === "unconfirmed"
+                    ? `${trouble.usernames.map((u) => `@${u}`).join(", ")} ${trouble.usernames.length === 1 ? "is" : "are"} listed here, but no admin added them. The group's key is not shared with them.`
+                    : "This group's members are not signed yet: an admin's updated app signs them when they open it."}
+              </Text>
+            ) : null}
+          </Reveal>
 
           <Reveal>
             {isGroupDistrusted(chat.id) ? (
@@ -409,9 +437,7 @@ export default function GroupInfo({
                                 icon="star-outline"
                                 onPress={() =>
                                   run(() =>
-                                    withToken((token) =>
-                                      setGroupRole(token, chat.id, member.id, member.role === "admin" ? "member" : "admin"),
-                                    ),
+                                    setMemberRole(withToken, me!, chat, member.id, member.role === "admin" ? "member" : "admin"),
                                   )
                                 }
                               />
@@ -454,10 +480,10 @@ export default function GroupInfo({
         {codeFor && me && codeFor.member.public_key ? (
         <SafetyCode
           username={codeFor.member.username}
-          code={safetyCode(publicKeyOf(me.privateKey), codeFor.member.public_key)}
+          code={safetyCodeWith(me.privateKey, codeFor.member.public_key, codeFor.member.signing_key)}
           keyChanged={codeFor.changed}
           onConfirm={async () => {
-            await acceptPeerKey(me.id, codeFor.member.id, codeFor.member.public_key!);
+            await acceptPeerKey(me.id, codeFor.member.id, codeFor.member.public_key!, codeFor.member.signing_key);
             setCodeFor(null);
           }}
           onClose={() => setCodeFor(null)}

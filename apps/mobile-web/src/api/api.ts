@@ -49,6 +49,9 @@ export type Chat = {
   // The other member's public key, to encrypt for them; null until they
   // have set up end-to-end encryption (and in groups).
   public_key: string | null;
+  // Their signing key (crypto.ts signingKeyOf), for the safety code; null
+  // until their app has set it (and in groups).
+  signing_key?: string | null;
   // Groups: the name and photo encrypted with the group key
   // (crypto/crypto.ts), the epoch of the current key (0 in direct chats),
   // whether it needs a new key (someone left), the user's role, how many
@@ -415,6 +418,7 @@ export async function createChat(token: string, username: string) {
       avatar_id?: string | null;
       is_developer?: boolean;
       public_key?: string | null;
+      signing_key?: string | null;
       online?: boolean;
       last_seen_at?: string | null;
       blocked?: boolean;
@@ -435,6 +439,7 @@ export async function createChat(token: string, username: string) {
     avatar_id: user.avatar_id ?? null,
     is_developer: user.is_developer ?? false,
     public_key: user.public_key ?? null,
+    signing_key: user.signing_key ?? null,
     online: user.online ?? false,
     last_seen_at: user.last_seen_at ?? null,
     last_message: null,
@@ -925,6 +930,8 @@ export type FoundUser = {
   id: string;
   username: string;
   public_key: string | null;
+  // Null until their app has set it (an older app).
+  signing_key: string | null;
   avatar_id: string | null;
   is_developer: boolean;
 };
@@ -941,9 +948,12 @@ export async function findUser(token: string, username: string) {
 
 export type MemberKey = { user_id: string; wrapped_key: string };
 
+// A signed change to a group's members (crypto/group-chain.ts).
+export type SignedEvent = { seq: number; body: string; sig: string };
+
 export function createGroup(
   token: string,
-  group: { id: string; encrypted_info: string; keys: MemberKey[] },
+  group: { id: string; encrypted_info: string; keys: MemberKey[]; event: SignedEvent },
 ) {
   return request<unknown>("POST", "/api/groups", { token, body: group });
 }
@@ -983,11 +993,41 @@ export async function getMissingGroupKeys(token: string, chatId: string) {
   return members;
 }
 
-export function shareGroupKeys(token: string, chatId: string, keys: { user_id: string; epoch: number; wrapped_key: string }[]) {
-  return request<{ shared: number }>("POST", `/api/chats/${encodeURIComponent(chatId)}/keys/share`, {
+// `head`: the latest signed members, which the keys were wrapped for.
+export function shareGroupKeys(
+  token: string,
+  chatId: string,
+  head: string,
+  keys: { user_id: string; epoch: number; wrapped_key: string }[],
+) {
+  return request<{ shared: number }>("POST", `/api/chats/${encodeURIComponent(chatId)}/keys/older`, {
     token,
-    body: { keys },
+    body: { head, keys },
   });
+}
+
+export async function getGroupEvents(token: string, chatId: string) {
+  const { events } = await request<{ events: SignedEvent[] }>(
+    "GET",
+    `/api/chats/${encodeURIComponent(chatId)}/events`,
+    { token },
+  );
+
+  return events;
+}
+
+// The start of a group made before members were signed, or a signing key
+// for a member who had none (admins).
+export function postGroupEvent(token: string, chatId: string, event: SignedEvent) {
+  return request<unknown>("POST", `/api/chats/${encodeURIComponent(chatId)}/events`, {
+    token,
+    body: { event },
+  });
+}
+
+// The account's signing key, made from its private key; set once.
+export function setSigningKey(token: string, signingKey: string) {
+  return request<unknown>("PUT", "/api/auth/signing-key", { token, body: { signing_key: signingKey } });
 }
 
 export async function getGroupKeys(token: string, chatId: string) {
@@ -1003,7 +1043,7 @@ export async function getGroupKeys(token: string, chatId: string) {
 export function addGroupMember(
   token: string,
   chatId: string,
-  member: { user_id: string; wrapped_key: string; epoch: number },
+  member: { user_id: string; wrapped_key: string; epoch: number; event: SignedEvent },
 ) {
   return request<unknown>("POST", `/api/chats/${encodeURIComponent(chatId)}/members`, {
     token,
@@ -1018,7 +1058,7 @@ export function removeGroupMember(
   token: string,
   chatId: string,
   userId: string,
-  rotation?: GroupRotation,
+  rotation?: GroupRotation & { event: SignedEvent },
 ) {
   return request<unknown>(
     "DELETE",
@@ -1027,11 +1067,17 @@ export function removeGroupMember(
   );
 }
 
-export function setGroupRole(token: string, chatId: string, userId: string, role: "admin" | "member") {
+export function setGroupRole(
+  token: string,
+  chatId: string,
+  userId: string,
+  role: "admin" | "member",
+  event: SignedEvent,
+) {
   return request<unknown>(
     "PUT",
     `/api/chats/${encodeURIComponent(chatId)}/members/${encodeURIComponent(userId)}/role`,
-    { token, body: { role } },
+    { token, body: { role, event } },
   );
 }
 
@@ -1048,7 +1094,7 @@ export function setGroupInfo(
   });
 }
 
-export function rotateGroupKey(token: string, chatId: string, rotation: GroupRotation) {
+export function rotateGroupKey(token: string, chatId: string, rotation: GroupRotation & { head: string }) {
   return request<unknown>("POST", `/api/chats/${encodeURIComponent(chatId)}/keys`, {
     token,
     body: rotation,
