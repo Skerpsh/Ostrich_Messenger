@@ -43,10 +43,17 @@ Known limitations, by design:
   between the devices shows each one the other's IP address.
 - Inside a group, members share the group key, so a member working with the
   server could make a message look like another member's.
-- Apps give a group's keys to every member the server lists, and nothing yet
-  signs that list. A server taken over could add a member of its own, without
-  any admin, and so read the group's messages and history. Direct chats are
-  not affected. Signed membership is planned.
+- Who is in a group is a chain of changes signed by whoever made them (an
+  admin adding or removing someone, the owner changing roles;
+  [`apps/mobile-web/src/crypto/group-chain.ts`](apps/mobile-web/src/crypto/group-chain.ts)),
+  and the apps give a group's keys only to members it proves. What is left:
+  the server can hold back the latest changes from some members (it cannot
+  forge them); it may mark anyone as gone (leaving and deleted accounts are
+  not signed), which only takes access away; a group made before signed
+  members takes the server's list once, when an admin's updated app first
+  signs it; and a member's signing key is trusted on first sight, like the
+  public key, unless safety codes are compared. Rooms (anonymous, anyone can
+  join) are not signed.
 - Without comparing safety codes, the first key a client sees for a contact
   is trusted.
 - In a browser, the account's private key and session are kept unencrypted

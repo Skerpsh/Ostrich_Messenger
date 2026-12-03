@@ -248,8 +248,9 @@ flowchart LR
   server never sees the link. The web app only shows previews: browsers cannot load other sites.
   A preview is shown only for a link that is in the message's text.
 - **Groups.** A random group key is wrapped separately for every member. A new key epoch starts
-  whenever someone leaves or is removed. The group name and photo are encrypted too. The apps
-  trust the server's list of members: see the limit in [SECURITY.md](SECURITY.md).
+  whenever someone leaves or is removed. The group name and photo are encrypted too. Who is in
+  a group is a chain of changes signed by the admins who made them, and the apps wrap keys only
+  for members it proves, so the server cannot add one of its own (what is left: [SECURITY.md](SECURITY.md)).
 - **Calls.** The audio and video go straight between the two devices (WebRTC), or through the TURN
   server when they cannot reach each other, encrypted with DTLS-SRTP either way. The offer and
   answer that set the call up carry the fingerprints of the call's certificates, and they are
