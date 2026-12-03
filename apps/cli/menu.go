@@ -649,14 +649,12 @@ func (m model) safetyWith() foundUser {
 
 	chat, _ := m.chatByID(m.chat.id)
 
-	return foundUser{ID: chat.UserID, Username: chat.Username, PublicKey: chat.PublicKey}
+	return foundUser{ID: chat.UserID, Username: chat.Username, PublicKey: chat.PublicKey, SigningKey: chat.SigningKey}
 }
 
 // safetyChanged: the user's key differs from the one this computer knows.
 func (m model) safetyChanged(peer foundUser) bool {
-	known, ok := m.knownKeys[peer.ID]
-
-	return ok && known != peer.PublicKey
+	return peerKeyChanged(m.knownKeys, peer.ID, peer.PublicKey, peer.SigningKey)
 }
 
 func (m *model) closeSafety() {
@@ -666,7 +664,7 @@ func (m *model) closeSafety() {
 
 func (m *model) confirmSafety() {
 	if peer := m.safetyWith(); m.safetyChanged(peer) {
-		m.knownKeys[peer.ID] = peer.PublicKey
+		m.knownKeys[peer.ID] = knownEntry(peer.PublicKey, peer.SigningKey)
 		delete(m.keyChanged, peer.ID)
 		saveKnownKeys(m.user.User.ID, m.knownKeys)
 	}
@@ -710,7 +708,11 @@ func (m model) safetyView() string {
 	own, err := publicKeyOf(m.user.PrivateKey)
 	var code []string
 
-	if err == nil {
+	// Over both keys of each once they both have a signing key.
+	switch {
+	case err == nil && peer.SigningKey != "":
+		code, err = safetyCodeV2(own, signingKeyOf(m.user.PrivateKey), peer.PublicKey, peer.SigningKey)
+	case err == nil:
 		code, err = safetyCode(own, peer.PublicKey)
 	}
 

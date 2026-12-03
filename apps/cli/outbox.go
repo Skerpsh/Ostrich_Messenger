@@ -170,11 +170,7 @@ func (m *model) reencryptOutgoing(id string) tea.Cmd {
 		keys[epoch] = key
 	}
 
-	known := map[string]string{}
-
-	for userID, key := range m.knownKeys {
-		known[userID] = key
-	}
+	known := m.copyKnown()
 
 	return task(func() func(*model) tea.Cmd {
 		content, fresh, err := reencryptForGroup(token, me, privateKey, keys, known, message)
