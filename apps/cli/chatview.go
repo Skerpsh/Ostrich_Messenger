@@ -78,7 +78,7 @@ func (m model) chatLines(w int) chatLinesResult {
 
 		if message.Kind == "system" {
 			add(blank(w, bg), separator)
-			text := clip(sanitize(systemText(message.SenderID, message.SenderUsername, message.Content, m.user.User.ID)), w-4)
+			text := clip(sanitize(m.groupSystemText(message.ChatID, message.SenderID, message.SenderUsername, message.Content)), w-4)
 			add(center(italic(text, p.muted, bg), w, bg), lineMeta{message: i})
 
 			continue
@@ -405,6 +405,10 @@ func (m model) chatBanners(chat Chat, w int) []string {
 		lines = append(lines, note("", p.muted, "Loading the group's key…", p.muted))
 	case chat.Type != "group" && chat.PublicKey == "" && !chat.Blocked:
 		lines = append(lines, note("", p.muted, "@"+sanitize(chat.Username)+" has not set up end-to-end encryption yet", p.muted))
+	}
+
+	if trouble, danger := m.membersTrouble(chat.ID); chat.Type == "group" && danger {
+		lines = append(lines, note("! ", p.danger, trouble+" (Ctrl+G)", p.text))
 	}
 
 	if chat.Type != "group" && m.keyChanged[chat.UserID] {

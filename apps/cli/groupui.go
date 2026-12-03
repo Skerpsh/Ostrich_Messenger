@@ -395,6 +395,14 @@ func (m *model) groupInfoMenu(chat Chat) *menuState {
 		title += " · ! a key came from a changed account key: compare safety codes"
 	}
 
+	if trouble, danger := m.membersTrouble(chat.ID); trouble != "" {
+		if danger {
+			trouble = "! " + trouble
+		}
+
+		title += " · " + trouble
+	}
+
 	if chat.isAdmin() {
 		if chat.MemberCount < maxGroupMembers {
 			items = append(items, menuItem{icon: "✚", label: "Add a member…", section: "Group", action: func(m *model) tea.Cmd {

@@ -93,6 +93,10 @@ type model struct {
 	groupKeys        map[string]map[int][]byte
 	groupKeysLoading map[string]bool
 	groupDistrusted  map[string]bool
+	// The groups' signed members as last checked, and groups an admin's
+	// CLI has checked this session (groups.go).
+	groupChains  map[string]chainInfo
+	startChecked map[string]bool
 
 	// The open group's members (nil while loading, or not a group).
 	members []groupMember
@@ -645,7 +649,22 @@ func (m *model) startSession(result *LoginResponse) tea.Cmd {
 	m.connStatus = connConnecting
 	m.recovery = recoveryState{}
 
-	return tea.Batch(m.loadChats(), connectCmd(result.Token, m.connGen, 0), m.loadRecovery(), m.loadSyncedLook())
+	return tea.Batch(m.loadChats(), connectCmd(result.Token, m.connGen, 0), m.loadRecovery(), m.loadSyncedLook(), m.ensureSigningKey())
+}
+
+// ensureSigningKey: admins add this user with the signing key the server
+// has, so it should have it as soon as the session starts.
+func (m *model) ensureSigningKey() tea.Cmd {
+	token, privateKey := m.user.Token, m.user.PrivateKey
+
+	if len(privateKey) == 0 {
+		return nil
+	}
+
+	return task(func() func(*model) tea.Cmd {
+		_ = setSigningKey(token, privateKey)
+		return nil
+	})
 }
 
 // signOut drops the session (and forgets a remembered one) and returns

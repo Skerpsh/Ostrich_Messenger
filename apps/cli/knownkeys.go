@@ -5,13 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
-// The public key each contact had when this computer first saw it, by the
-// contact's user ID; one file per account in the user's config directory
-// (e.g. ~/.config/ostrich/known-keys-<id>.json). A different key later
-// means the contact set up a new account key, or the server is swapping
-// keys to read the chat: the CLI then asks to compare the safety code.
+// The keys each contact had when this computer first saw them, by the
+// contact's user ID: "public", or "public signing" once their app has a
+// signing key (as the app keeps them, known-keys.ts); one file per account
+// in the user's config directory (e.g. ~/.config/ostrich/known-keys-<id>.json).
+// A different key later means the contact set up a new account key, or the
+// server is swapping keys to read the chat or to sign group changes as them:
+// the CLI then asks to compare the safety code.
 
 var userIDRE = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
@@ -65,6 +68,60 @@ func saveKnownKeys(ownID string, keys map[string]string) {
 	}
 }
 
+func knownEntry(publicKey, signingKey string) string {
+	if signingKey == "" {
+		return publicKey
+	}
+
+	return publicKey + " " + signingKey
+}
+
+// knownPublic is the public key of a remembered entry.
+func knownPublic(entry string) string {
+	public, _, _ := strings.Cut(entry, " ")
+	return public
+}
+
+// keyChangedFrom: a key differs from the remembered entry (a signing key
+// counts once both are known).
+func keyChangedFrom(entry, publicKey, signingKey string) bool {
+	public, signing, _ := strings.Cut(entry, " ")
+
+	return public != publicKey || (signingKey != "" && signing != "" && signing != signingKey)
+}
+
+// peerKeyChanged: the user's keys differ from those this computer knows.
+func peerKeyChanged(known map[string]string, userID, publicKey, signingKey string) bool {
+	entry, ok := known[userID]
+
+	return ok && keyChangedFrom(entry, publicKey, signingKey)
+}
+
+// rememberKeys keeps keys seen for the first time, and a signing key that
+// comes later; reports whether anything was added.
+func rememberKeys(known map[string]string, userID, publicKey, signingKey string) bool {
+	entry, ok := known[userID]
+
+	if ok && (keyChangedFrom(entry, publicKey, signingKey) || signingKey == "" || strings.Contains(entry, " ")) {
+		return false
+	}
+
+	known[userID] = knownEntry(publicKey, signingKey)
+
+	return true
+}
+
+// copyKnown is a copy of the known keys, for work in the background.
+func (m model) copyKnown() map[string]string {
+	known := make(map[string]string, len(m.knownKeys))
+
+	for id, entry := range m.knownKeys {
+		known[id] = entry
+	}
+
+	return known
+}
+
 // checkPeerKeys remembers the keys of chats seen for the first time and
 // marks the users whose key differs from the remembered one.
 func (m *model) checkPeerKeys() {
@@ -80,14 +137,10 @@ func (m *model) checkPeerKeys() {
 			continue
 		}
 
-		known, ok := m.knownKeys[chat.UserID]
-
-		switch {
-		case !ok:
-			m.knownKeys[chat.UserID] = chat.PublicKey
-			added = true
-		case known != chat.PublicKey:
+		if peerKeyChanged(m.knownKeys, chat.UserID, chat.PublicKey, chat.SigningKey) {
 			changed[chat.UserID] = true
+		} else if rememberKeys(m.knownKeys, chat.UserID, chat.PublicKey, chat.SigningKey) {
+			added = true
 		}
 	}
 

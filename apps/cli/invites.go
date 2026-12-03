@@ -250,18 +250,11 @@ func (m *model) letIn(chat Chat, user foundUser) tea.Cmd {
 	}
 
 	privateKey := m.user.PrivateKey
+	me := m.user.User
+	known := m.copyKnown()
 
 	return m.groupChange(func(token string) (func(*model), error) {
-		keys, err := wrapFor(key, chat.KeyEpoch, chat.ID, privateKey, []foundUser{user})
-		if err != nil {
-			return nil, err
-		}
-
-		return nil, authorizedPost(token, chatPath(chat.ID)+"/members", map[string]any{
-			"user_id":     user.ID,
-			"wrapped_key": keys[0].WrappedKey,
-			"epoch":       chat.KeyEpoch,
-		}, nil)
+		return nil, addSigned(token, me, privateKey, chat, key, user, known)
 	}, "@"+user.Username+" let in")
 }
 

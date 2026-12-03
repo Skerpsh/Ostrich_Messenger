@@ -115,6 +115,9 @@ type Chat struct {
 
 	// The other member's public key; "" until they set up encryption.
 	PublicKey string `json:"public_key"`
+	// Their signing key (group_chain.go), for the safety code; "" until
+	// their app has set it.
+	SigningKey string `json:"signing_key"`
 
 	// This user's settings for the chat.
 	Pinned      bool `json:"pinned"`

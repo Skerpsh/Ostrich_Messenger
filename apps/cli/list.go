@@ -551,7 +551,7 @@ func (m model) listRowView(r listRow, cursor bool, w int) string {
 	case m.isTyping(chat.ID):
 		preview = seg("typing…", p.accent, bg)
 	case last != nil && last.Kind == "system":
-		preview = italic(oneLine(sanitize(systemText(last.SenderID, last.SenderUsername, last.Content, m.user.User.ID))), p.muted, bg)
+		preview = italic(oneLine(sanitize(m.groupSystemText(chat.ID, last.SenderID, last.SenderUsername, last.Content))), p.muted, bg)
 	case draft != "" && (m.chat == nil || m.chat.id != chat.ID):
 		preview = seg("Draft: ", p.danger, bg) + seg(oneLine(sanitize(draft)), p.muted, bg)
 	case last == nil:
