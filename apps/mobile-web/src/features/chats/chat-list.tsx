@@ -35,9 +35,9 @@ import { useAuth, useCurrentUser, usePrivateKey } from "@/features/auth/auth";
 import { useChats } from "./chats";
 import { useRealtime } from "@/api/realtime-context";
 import { useAppTheme } from "@/ui/theme";
-import { openSavedChat, type Chat } from "@/api/api";
+import { ApiError, openSavedChat, type Chat } from "@/api/api";
 import { formatChatDate, previewText } from "@/ui/format";
-import { takePendingLink } from "@/api/links";
+import { profileLink, takePendingLink } from "@/api/links";
 import { searchMessages, snippet, type MessageMatch } from "./search";
 import { chatTitle } from "@/features/groups/groups";
 import { messagePreview } from "./preview";
@@ -52,6 +52,8 @@ import { radius } from "@/ui/colors";
 import PressScale from "@/ui/press-scale";
 import { haptic } from "@/ui/haptics";
 import { ChatsSkeleton } from "@/ui/skeleton";
+import { shareProfileLink } from "./share-profile";
+import { isNewcomer } from "./newcomer";
 
 // Focuses the search of the chats list on screen (the welcome screen on the
 // right of a wide screen asks for it).
@@ -95,7 +97,10 @@ export default function ChatList() {
   const [refreshing, setRefreshing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  // Nobody has that username: offer to invite them instead.
+  const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   // Messages matching the search, in all chats (as saved on this device).
   const [matches, setMatches] = useState<MessageMatch[]>([]);
@@ -224,11 +229,13 @@ export default function ChatList() {
   const startChat = async () => {
     setStarting(true);
     setStartError(null);
+    setNotFound(false);
 
     try {
       openChat(await startChatWith(search));
     } catch (e) {
       setStartError(e instanceof Error ? e.message : "Failed to start chat");
+      setNotFound(e instanceof ApiError && e.status === 404);
     } finally {
       setStarting(false);
     }
@@ -268,6 +275,14 @@ export default function ChatList() {
     setRefreshing(true);
     await reload();
     setRefreshing(false);
+  };
+
+  // "User not found": the friend is likely not on Ostrich yet.
+  const invite = async () => {
+    if (user && (await shareProfileLink(profileLink(user.username))) === "copied") {
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 1500);
+    }
   };
 
   const copyUsername = async () => {
@@ -311,7 +326,20 @@ export default function ChatList() {
     );
   // Not while the app lock shows only safe chats: it would tell the rooms.
   const roomsButton = safe ? null : (
-    <IconButton icon="glasses-outline" label="Anonymous rooms" onPress={() => go("/chats/rooms")} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Anonymous rooms"
+      {...({ title: "Anonymous rooms" } as object)}
+      onPress={() => go("/chats/rooms")}
+      hitSlop={6}
+      style={({ hovered, pressed }) => [
+        styles.roomsButton,
+        { backgroundColor: hovered || pressed ? colors.hover : colors.panelAlt },
+      ]}
+    >
+      <Ionicons name="glasses-outline" size={18} color={colors.text} />
+      <Text style={[styles.roomsText, { color: colors.text }]}>Rooms</Text>
+    </Pressable>
   );
   // With an app lock: locks it now (also Ctrl/⌘ L).
   const lockButton = lockConfig && !lockSeemsOff ? <IconButton icon="lock-closed-outline" label="Lock Ostrich" onPress={lockNow} /> : null;
@@ -351,6 +379,7 @@ export default function ChatList() {
             onChangeText={(text) => {
               setQuery(text);
               setStartError(null);
+              setNotFound(false);
             }}
             placeholder="Search or @username"
             placeholderTextColor={colors.muted}
@@ -398,7 +427,10 @@ export default function ChatList() {
         }
         ListFooterComponent={
           <Reveal>
-            {shownMatches.length > 0 ? (
+            {/* Phones: only Saved messages so far, the welcome stays under it. */}
+            {!wide && !search && chats && chats.length > 0 && isNewcomer(chats) ? (
+              <Welcome onFindFriend={() => searchRef.current?.focus()} />
+            ) : shownMatches.length > 0 ? (
               <View>
                 <Text style={[styles.sectionTitle, { color: colors.muted }]}>Messages</Text>
                 {shownMatches.map((match) => (
@@ -469,6 +501,32 @@ export default function ChatList() {
                     </Text>
                   </View>
                 </Pressable>
+              ) : null}
+            </Reveal>
+            <Reveal>
+              {canStart && notFound ? (
+                <View style={styles.invite}>
+                  <Text style={[styles.inviteText, { color: colors.muted }]}>
+                    Not on Ostrich yet? Send them the link to your profile: they create an account and
+                    can message you right away.
+                  </Text>
+                  <PressScale scale={0.96}
+                    onPress={invite}
+                    accessibilityRole="button"
+                    style={[styles.chip, { backgroundColor: colors.accentSoft }]}
+                  >
+                    <View style={styles.chipContent}>
+                      <Ionicons
+                        name={inviteCopied ? "checkmark" : Platform.OS === "web" ? "link-outline" : "share-outline"}
+                        size={15}
+                        color={colors.accent}
+                      />
+                      <Text style={[styles.chipText, { color: colors.accent }]}>
+                        {inviteCopied ? "Link copied" : "Invite them with your link"}
+                      </Text>
+                    </View>
+                  </PressScale>
+                </View>
               ) : null}
             </Reveal>
             <Reveal>
@@ -1067,6 +1125,34 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontSize: 14,
     padding: 16,
+  },
+
+  roomsButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    marginRight: 2,
+  },
+
+  roomsText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+
+  invite: {
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+  },
+
+  inviteText: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
   },
 
   empty: {

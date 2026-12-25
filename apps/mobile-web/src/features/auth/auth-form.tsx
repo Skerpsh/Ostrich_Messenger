@@ -49,11 +49,21 @@ export default function AuthForm({ mode }: AuthFormProps) {
   // A failed try: the fields shake and the error shows.
   const { style: shakeStyle, shake } = useShake();
 
-  const fail = (message: string) => {
+  // The field the error is about: outlined, and focused to fix it.
+  type Field = "username" | "password" | "confirm" | "ostrichId";
+  const [badField, setBadField] = useState<Field | null>(null);
+
+  const fail = (message: string, field: Field | null = null) => {
     setError(message);
+    setBadField(field);
     shake();
+
+    if (field) {
+      ({ username: usernameRef, password: passwordRef, confirm: confirmRef, ostrichId: ostrichIdRef })[field].current?.focus();
+    }
   };
 
+  const usernameRef = useRef<TextInputInstance>(null);
   const passwordRef = useRef<TextInputInstance>(null);
   const confirmRef = useRef<TextInputInstance>(null);
   const ostrichIdRef = useRef<TextInputInstance>(null);
@@ -74,33 +84,34 @@ export default function AuthForm({ mode }: AuthFormProps) {
     const name = cleanUsername(username);
 
     if (!name || !password) {
-      fail("Username and password are required");
+      fail("Username and password are required", name ? "password" : "username");
       return;
     }
 
     if (!isRegister && !ostrichId.trim()) {
-      fail("Enter your OstrichID");
+      fail("Enter your OstrichID", "ostrichId");
       return;
     }
 
     if (isRegister) {
       if (!USERNAME_RE.test(name)) {
-        fail(USERNAME_RULES);
+        fail(USERNAME_RULES, "username");
         return;
       }
 
       if (password.length < MIN_PASSWORD) {
-        fail(`Password must be at least ${MIN_PASSWORD} characters`);
+        fail(`Password must be at least ${MIN_PASSWORD} characters`, "password");
         return;
       }
 
       if (password !== confirmPassword) {
-        fail("Passwords do not match");
+        fail("Passwords do not match", "confirm");
         return;
       }
     }
 
     setError(null);
+    setBadField(null);
     setLoading(true);
 
     try {
@@ -153,10 +164,17 @@ export default function AuthForm({ mode }: AuthFormProps) {
 
             <Animated.View style={[styles.fields, shakeStyle]}>
               <TextField
+                ref={usernameRef}
+                invalid={badField === "username"}
                 label="Username"
                 placeholder="@username"
                 value={username}
-                onChangeText={setUsername}
+                onChangeText={(text) => {
+                  setUsername(text);
+                  if (badField === "username") {
+                    setBadField(null);
+                  }
+                }}
                 maxLength={33}
                 autoComplete="username"
                 textContentType="username"
@@ -168,10 +186,16 @@ export default function AuthForm({ mode }: AuthFormProps) {
 
               <TextField
                 ref={passwordRef}
+                invalid={badField === "password"}
                 label="Password"
                 placeholder="••••••••"
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  if (badField === "password") {
+                    setBadField(null);
+                  }
+                }}
                 maxLength={MAX_PASSWORD}
                 secureTextEntry
                 autoComplete={isRegister ? "new-password" : "current-password"}
@@ -188,10 +212,16 @@ export default function AuthForm({ mode }: AuthFormProps) {
                 <View style={styles.idField}>
                   <TextField
                     ref={ostrichIdRef}
+                    invalid={badField === "ostrichId"}
                     label="OstrichID"
                     placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
                     value={ostrichId}
-                    onChangeText={setOstrichId}
+                    onChangeText={(text) => {
+                  setOstrichId(text);
+                  if (badField === "ostrichId") {
+                    setBadField(null);
+                  }
+                }}
                     maxLength={40}
                     autoCapitalize="characters"
                     autoComplete="off"
@@ -207,10 +237,16 @@ export default function AuthForm({ mode }: AuthFormProps) {
                 {isRegister ? (
                 <TextField
                   ref={confirmRef}
+                  invalid={badField === "confirm"}
                   label="Confirm password"
                   placeholder="••••••••"
                   value={confirmPassword}
-                  onChangeText={setConfirmPassword}
+                  onChangeText={(text) => {
+                  setConfirmPassword(text);
+                  if (badField === "confirm") {
+                    setBadField(null);
+                  }
+                }}
                   maxLength={MAX_PASSWORD}
                   secureTextEntry
                   autoComplete="new-password"
