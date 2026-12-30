@@ -38,7 +38,7 @@ func newerRelease() string {
 		return ""
 	}
 
-	client := http.Client{Timeout: 10 * time.Second}
+	client := http.Client{Timeout: 10 * time.Second, Transport: transport}
 
 	resp, err := client.Get("https://api.github.com/repos/" + repository + "/releases/latest")
 	if err != nil {
@@ -258,7 +258,7 @@ func cleanOldBinary() {
 }
 
 func download(address string, limit int64) ([]byte, error) {
-	client := http.Client{Timeout: 3 * time.Minute}
+	client := http.Client{Timeout: 3 * time.Minute, Transport: transport}
 
 	resp, err := client.Get(address)
 	if err != nil {

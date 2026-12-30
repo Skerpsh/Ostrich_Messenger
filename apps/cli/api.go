@@ -50,7 +50,7 @@ const requestTimeout = 15 * time.Second
 // easily.
 const maxResponseSize = 16 << 20
 
-var httpClient = &http.Client{Timeout: requestTimeout}
+var httpClient = &http.Client{Timeout: requestTimeout, Transport: transport}
 
 // errSessionExpired is returned when the server rejects the auth token.
 var errSessionExpired = errors.New("session expired, please log in again")
