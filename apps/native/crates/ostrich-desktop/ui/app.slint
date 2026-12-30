@@ -124,6 +124,20 @@ export struct MessageItem {
     system: bool,
 }
 
+// A message the search found.
+export struct MatchItem {
+    chat-id: string,
+    message-id: string,
+    title: string,
+    text: string,
+    time: string,
+}
+
+export global Find {
+    in property <[MatchItem]> matches;
+    callback open(string, string);
+}
+
 export struct ChatChoice {
     id: string,
     title: string,
@@ -1354,6 +1368,7 @@ component ChatScreen inherits Rectangle {
     callback open-chat(string);
     callback send();
     callback new-chat(string);
+    callback search-edited(string);
     callback load-older();
     callback message-action(string, string);
     callback cancel-edit();
@@ -1405,9 +1420,10 @@ component ChatScreen inherits Rectangle {
                     padding-bottom: 8px;
                     spacing: 8px;
                     LineEdit {
-                        placeholder-text: "New chat: @username";
+                        placeholder-text: "Search or @username";
                         text <=> root.search;
-                        accessible-label: "Start a chat with a username";
+                        accessible-label: "Search, or start a chat with a username (Enter)";
+                        edited(text) => { root.search-edited(text); }
                         accepted => { root.new-chat(self.text); }
                     }
                     LinkButton {
@@ -1428,6 +1444,51 @@ component ChatScreen inherits Rectangle {
                         chat: chat;
                         selected: chat.id == root.selected-chat;
                         clicked => { root.open-chat(chat.id); }
+                    }
+                }
+                if Find.matches.length > 0: Text {
+                    text: "Messages";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    x: 14px;
+                }
+                if Find.matches.length > 0: ListView {
+                    for found in Find.matches: Rectangle {
+                        height: 56px;
+                        background: match-touch.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: found.title + ": " + found.text;
+                        accessible-action-default => { Find.open(found.chat-id, found.message-id); }
+                        match-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Find.open(found.chat-id, found.message-id); }
+                        }
+                        VerticalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                Text {
+                                    text: found.title;
+                                    color: Theme.text;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: found.time;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                }
+                            }
+                            Text {
+                                text: found.text;
+                                color: Theme.muted;
+                                overflow: elide;
+                            }
+                        }
                     }
                 }
             }
@@ -1805,6 +1866,7 @@ export component AppWindow inherits Window {
     callback open-chat(string);
     callback send();
     callback new-chat(string);
+    callback search-edited(string);
     callback load-older();
     callback message-action(string, string);
     callback cancel-edit();
@@ -1854,6 +1916,7 @@ export component AppWindow inherits Window {
         open-chat(id) => { root.open-chat(id); }
         send => { root.send(); }
         new-chat(name) => { root.new-chat(name); }
+        search-edited(text) => { root.search-edited(text); }
         load-older => { root.load-older(); }
         message-action(item, id) => { root.message-action(item, id); }
         cancel-edit => { root.cancel-edit(); }
