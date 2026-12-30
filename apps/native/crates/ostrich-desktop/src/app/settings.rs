@@ -18,6 +18,7 @@ impl Controller {
         p.on_open(move || {
             c.render_settings();
             c.load_sessions();
+            c.load_recovery();
         });
         let c = self.clone();
         p.on_submit_flow(move |current, new, repeat| c.submit_flow(current.to_string(), new.to_string(), repeat.to_string()));

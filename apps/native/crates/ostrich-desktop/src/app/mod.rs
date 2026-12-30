@@ -6,6 +6,7 @@ mod devices;
 mod drafts;
 mod files;
 mod groups;
+mod recovery;
 mod search;
 mod settings;
 mod talk;
@@ -102,6 +103,10 @@ struct State {
     /// Bumped to stop showing a login code; the code being approved here.
     qr_round: u64,
     scanned: Option<(String, String)>,
+    /// Friends whose shares this account keeps; bumped to stop waiting for
+    /// the guardians.
+    guarding: Vec<ostrich_core::recovery_api::Guarding>,
+    recovery_round: u64,
 }
 
 impl State {
@@ -252,6 +257,7 @@ impl Controller {
         self.wire_talk(w);
         self.wire_search(w);
         self.wire_devices(w);
+        self.wire_recovery(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -269,7 +275,9 @@ impl Controller {
     /// At start: the remembered session, behind the app lock if there is one.
     pub fn start(&self) {
         let Some(saved) = self.secrets.session() else {
-            self.ui(|w| w.set_screen("login".into()));
+            if !self.resume_recovery() {
+                self.ui(|w| w.set_screen("login".into()));
+            }
             return;
         };
         let Some(key) = crypto::unb64(&saved.private_key).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()) else {
@@ -554,6 +562,7 @@ impl Controller {
             w.set_chats(ModelRc::default());
             w.set_messages(ModelRc::default());
             w.set_selected_chat("".into());
+            w.set_registering(false);
             w.set_screen("login".into());
         });
     }
