@@ -1,0 +1,21 @@
+# Ostrich's onion service (docs/tor.md, deploy/README.md "Tor").
+# Appended to /etc/tor/torrc. Tor hands the onion address's visitors to
+# the web server on this machine (Caddyfile.onion, port 8081).
+
+HiddenServiceDir /var/lib/tor/ostrich/
+HiddenServicePort 80 127.0.0.1:8081
+
+# A single onion service: one hop on the server's side instead of three.
+# The visitors keep all of Tor's protection; only the server's own
+# location is not hidden, and it is public anyway (it is the same server
+# as the website). It roughly halves the time a connection takes. This
+# Tor then can do nothing else: no SOCKS port, no relay.
+HiddenServiceSingleHopMode 1
+HiddenServiceNonAnonymousMode 1
+SocksPort 0
+
+# Under a flood of connections, visitors are asked for a little proof of
+# work, which a flood cannot afford (Tor 0.4.8 or newer), and
+# introductions are rate limited.
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceEnableIntroDoSDefense 1
