@@ -2,7 +2,7 @@
 //! `OSTRICH_E2E_SERVER=http://localhost:3000 cargo test --test server_e2e`.
 //! Without it the test does nothing.
 
-use ostrich_core::api::{Client, ClientConfig, NewMessage};
+use ostrich_core::api::{Client, ClientConfig, LinkAnswer, NewMessage};
 use ostrich_core::crypto::{self, Decrypted};
 use ostrich_core::payload::{self, Attachment, Payload};
 use ostrich_core::realtime::{Connection, Event};
@@ -47,6 +47,33 @@ async fn two_accounts_talk_end_to_end() {
     a.set_signing_key(&alice.private_key).await.unwrap();
     b.set_signing_key(&bob.private_key).await.unwrap();
     assert_eq!(a.me().await.unwrap().id, alice.user.id);
+
+    // A new device logs in with a QR code that Alice's device approves.
+    let (link_private, link_public) = crypto::new_link_keys();
+    let link = anon.create_device_link().await.unwrap();
+    let qr = ostrich_core::api::login_qr(&link.id, &link_public);
+    assert_eq!(ostrich_core::api::parse_login_qr(&qr), Some((link.id.clone(), link_public.clone())));
+    assert!(matches!(
+        anon.device_link_session(&link, &link_private).await.unwrap(),
+        LinkAnswer::Pending
+    ));
+    assert_eq!(a.device_link_client(&link.id).await.unwrap(), "desktop");
+    a.approve_device_link(&link.id, &link_public, &alice.private_key).await.unwrap();
+    let LinkAnswer::Approved(linked) = anon.device_link_session(&link, &link_private).await.unwrap() else {
+        panic!("approved");
+    };
+    assert_eq!(*linked.private_key, *alice.private_key);
+    assert_eq!(linked.user.id, alice.user.id);
+    // Alice sees it among her devices and logs it out.
+    let l = anon.clone().with_token(&linked.token);
+    let sessions = a.sessions().await.unwrap();
+    assert_eq!(sessions.iter().filter(|s| s.current).count(), 1);
+    let other = sessions.iter().find(|s| !s.current && s.client == "desktop").expect("listed");
+    assert!(l.me().await.is_ok());
+    let theirs = l.sessions().await.unwrap().into_iter().find(|s| s.current).unwrap();
+    assert!(sessions.iter().any(|s| s.id == theirs.id) && !other.id.is_empty());
+    a.end_session(&theirs.id).await.unwrap();
+    assert!(matches!(l.me().await, Err(ostrich_core::api::ApiError::SessionExpired)));
 
     // Alice opens a chat with Bob; Bob listens on the websocket.
     a.create_chat(&bob.user.username).await.unwrap();

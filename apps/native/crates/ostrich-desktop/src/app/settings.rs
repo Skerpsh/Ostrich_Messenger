@@ -15,7 +15,10 @@ impl Controller {
         let p = w.global::<Prefs>();
         p.set_version(env!("CARGO_PKG_VERSION").into());
         let c = self.clone();
-        p.on_open(move || c.render_settings());
+        p.on_open(move || {
+            c.render_settings();
+            c.load_sessions();
+        });
         let c = self.clone();
         p.on_submit_flow(move |current, new, repeat| c.submit_flow(current.to_string(), new.to_string(), repeat.to_string()));
         let c = self.clone();

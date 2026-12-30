@@ -195,6 +195,31 @@ export global Prefs {
     callback logout-all();
 }
 
+export struct DeviceItem {
+    id: string,
+    name: string,
+    detail: string,
+    current: bool,
+}
+
+// Logging in with a QR code, the account's devices, approving a code.
+export global Devices {
+    // The code this device shows to be logged in.
+    in property <image> qr;
+    callback start-qr();
+    callback stop-qr();
+    in property <[DeviceItem]> list;
+    in property <string> notice;
+    // The code of another device, and what kind of device it is once checked.
+    in-out property <string> link-code;
+    in property <string> link-client;
+    callback refresh();
+    callback end(string);
+    callback check-code(string);
+    callback read-picture();
+    callback approve();
+}
+
 export struct MemberItem {
     id: string,
     name: string,
@@ -358,6 +383,86 @@ component LoginScreen inherits Rectangle {
                         LinkButton {
                             text: registering ? "I have an account" : "Create an account";
                             clicked => { root.registering = !root.registering; }
+                        }
+                    }
+                    if !registering: HorizontalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: "Log in with a QR code";
+                            clicked => { Devices.start-qr(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// This device's login code, for a device of the account to scan.
+component QrLoginScreen inherits Rectangle {
+    in property <string> error;
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 420px;
+                background: Theme.panel;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 14px;
+                    Text {
+                        text: "Log in with a QR code";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 240px;
+                            height: 240px;
+                            background: white;
+                            border-radius: 8px;
+                            if Devices.qr.width > 0: Image {
+                                source: Devices.qr;
+                                width: 228px;
+                                height: 228px;
+                                image-rendering: pixelated;
+                                accessible-role: image;
+                                accessible-label: "Login code";
+                            }
+                            if Devices.qr.width == 0 && root.error == "": Text {
+                                text: "…";
+                                color: #666;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "On a phone or computer where you are logged in, open Settings, Devices, Link a device, and scan this code.";
+                        color: Theme.text-soft;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    if root.error != "": Text {
+                        text: root.error;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 16px;
+                        if root.error != "": LinkButton {
+                            text: "Try again";
+                            clicked => { Devices.start-qr(); }
+                        }
+                        LinkButton {
+                            text: "Back";
+                            clicked => { Devices.stop-qr(); }
                         }
                     }
                 }
@@ -1312,13 +1417,17 @@ component SettingsDialog inherits Dialog {
                 if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Note {
                     text: "Sent each time the duress PIN opens Ostrich, to a chat that is not shown then.";
                 }
-                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: HorizontalLayout {
-                    spacing: 6px;
+                // One under another: a row of them would widen the panel.
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: VerticalLayout {
+                    spacing: 4px;
                     alignment: start;
-                    for chat in Prefs.alert-chats: Chip {
-                        text: chat.title;
-                        selected: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
-                        clicked => { root.alert-chat = chat.id; }
+                    for chat in Prefs.alert-chats: HorizontalLayout {
+                        alignment: start;
+                        Chip {
+                            text: chat.title;
+                            selected: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
+                            clicked => { root.alert-chat = chat.id; }
+                        }
                     }
                 }
                 if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: LineEdit {
@@ -1336,6 +1445,43 @@ component SettingsDialog inherits Dialog {
                     color: Theme.danger;
                     wrap: word-wrap;
                 }
+
+                SectionTitle { text: "Devices"; }
+                for device in Devices.list: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: device.name; color: Theme.text; }
+                        Text { text: device.detail; color: Theme.muted; font-size: 12px; }
+                    }
+                    if !device.current: LinkButton {
+                        width: 60px;
+                        text: "Log out";
+                        clicked => { Devices.end(device.id); }
+                    }
+                }
+                Note { text: "Link a device: on the new device choose \"Log in with a QR code\", then paste the code's text here or open a picture of it (a screenshot will do)."; }
+                LineEdit {
+                    placeholder-text: "ostrich-login:…";
+                    text <=> Devices.link-code;
+                    accepted(text) => { Devices.check-code(text); }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton { width: 50px; text: "Check"; clicked => { Devices.check-code(Devices.link-code); } }
+                    LinkButton { width: 110px; text: "Open a picture"; clicked => { Devices.read-picture(); } }
+                }
+                if Devices.link-client != "": Text {
+                    text: "Log in this device (" + Devices.link-client + ") to your account?";
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if Devices.link-client != "": HorizontalLayout {
+                    alignment: start;
+                    LinkButton { width: 70px; text: "Approve"; clicked => { Devices.approve(); } }
+                }
+                if Devices.notice != "": Note { text: Devices.notice; }
 
                 SectionTitle { text: "Account"; }
                 HorizontalLayout {
@@ -1889,6 +2035,9 @@ export component AppWindow inherits Window {
         ostrich-id <=> root.login-ostrich-id;
         login => { root.login(); }
         register => { root.register(); }
+    }
+    if screen == "qr-login": QrLoginScreen {
+        error: root.error;
     }
     if screen == "new-id": NewIdScreen {
         ostrich-id: root.new-ostrich-id;
