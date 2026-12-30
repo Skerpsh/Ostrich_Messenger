@@ -2,7 +2,8 @@
 // scripts/build-web.mjs) in a window of its own, with what a desktop
 // messenger needs on top: an icon in the tray with the unread count, a
 // window that hides there instead of quitting, ostrich:// links, and
-// updates from the GitHub releases.
+// updates from the GitHub releases; and Tor mode, where all of it goes
+// through Tor (docs/tor.md).
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, session, shell, Tray } from "electron";
 import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import updater from "electron-updater";
 import runtime from "builder-util-runtime";
 import http from "node:http";
+import { connect } from "node:net";
 import https from "node:https";
 import { verifyUpdate } from "./verify-update.js";
 
@@ -20,6 +22,12 @@ const ORIGIN = "app://ostrich";
 const ICON = path.join(HERE, "web", "icon-512.png");
 const BOUNDS_FILE = path.join(app.getPath("userData"), "window.json");
 const LOG_FILE = path.join(app.getPath("userData"), "updates.log");
+const TOR_FILE = path.join(app.getPath("userData"), "tor.json");
+
+// Tor mode's proxy on this computer: the Tor service's port, else Tor
+// Browser's (while it is open).
+const TOR_PORTS = [9050, 9150];
+const torMode = readTorMode();
 
 // --hidden: start in the tray (when started with the system).
 const startHidden = process.argv.includes("--hidden");
@@ -67,7 +75,12 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(start);
 }
 
-function start() {
+async function start() {
+  // Before anything connects.
+  if (torMode) {
+    await useTor();
+  }
+
   // Windows: notifications are shown under this name.
   app.setAppUserModelId("com.ostrich.messenger");
   app.setAsDefaultProtocolClient("ostrich");
@@ -152,6 +165,7 @@ function startUpdates() {
   ipcMain.handle("ostrich:update-state", () => updateState);
   ipcMain.handle("ostrich:check-for-updates", () => checkForUpdates());
   ipcMain.handle("ostrich:install-update", () => updateState.state === "ready" && installUpdate());
+  ipcMain.handle("ostrich:set-tor-mode", (event, on) => event.senderFrame?.url.startsWith(`${ORIGIN}/`) && setTorMode(on === true));
 
   if (!type) {
     setUpdateState({ state: "unsupported" });
@@ -159,7 +173,13 @@ function startUpdates() {
   }
 
   const { autoUpdater } = updater;
-  autoUpdater.httpExecutor = new NodeHttpExecutor();
+
+  // In Tor mode the updates come through Chromium's network, which goes
+  // through the Tor proxy (useTor); Node's would go around it.
+  if (!torMode) {
+    autoUpdater.httpExecutor = new NodeHttpExecutor();
+  }
+
   const silent = type === "appimage" || type === "windows";
   // Not before the download's signature checks out (update-downloaded).
   autoUpdater.autoInstallOnAppQuit = false;
@@ -365,6 +385,8 @@ function createWindow() {
     webPreferences: {
       // window.ostrichDesktop: the version and the updates, for Settings.
       preload: path.join(HERE, "preload.cjs"),
+      // Tor mode, for the pages (preload.cjs).
+      additionalArguments: [`--ostrich-tor=${torMode ? 1 : 0}`],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -481,6 +503,59 @@ function openOutside(url) {
   if (/^(https?|mailto):/.test(url)) {
     shell.openExternal(url);
   }
+}
+
+// Tor mode: every request of the window and of the updates goes to the Tor
+// proxy, which also looks up the names (socks5 in Chromium sends the name,
+// not an address), so nothing reaches the network around Tor. With no
+// proxy running the app stays offline rather than connect without it.
+// Calls are the exception the user is asked about each time: WebRTC
+// cannot go through the proxy (the pages ask, features/calls).
+async function useTor() {
+  let port = TOR_PORTS[0];
+
+  for (const candidate of TOR_PORTS) {
+    if (await listening(candidate)) {
+      port = candidate;
+      break;
+    }
+  }
+
+  const config = { proxyRules: `socks5://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" };
+  await session.defaultSession.setProxy(config);
+  await session.fromPartition("electron-updater", { cache: false }).setProxy(config);
+  log(`tor: through 127.0.0.1:${port}`);
+}
+
+function listening(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port, timeout: 1000 });
+    const done = (result) => {
+      socket.destroy();
+      resolve(result);
+    };
+
+    socket.once("connect", () => done(true));
+    socket.once("timeout", () => done(false));
+    socket.once("error", () => done(false));
+  });
+}
+
+function readTorMode() {
+  try {
+    return JSON.parse(readFileSync(TOR_FILE, "utf8")).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+// Saved, then the app starts again to connect the new way.
+function setTorMode(on) {
+  writeFileSync(TOR_FILE, JSON.stringify({ enabled: on }));
+  quitting = true;
+  app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== "--hidden") });
+  app.quit();
+  return true;
 }
 
 function readBounds() {
