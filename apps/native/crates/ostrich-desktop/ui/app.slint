@@ -47,6 +47,45 @@ export struct MessageItem {
     files: string,
     // Own, sent message that can be edited and deleted.
     editable: bool,
+    // Written by the server about a group (someone joined, left...).
+    system: bool,
+}
+
+export struct MemberItem {
+    id: string,
+    name: string,
+    // "owner", "admin" or "member".
+    role: string,
+    me: bool,
+    online: bool,
+}
+
+// Groups and keys: the open chat's banner, its safety code, the group's
+// panel and making a group.
+export global Groups {
+    // "" (none), "group" (the group's panel), "safety" (the safety code of a
+    // direct chat), "new-group".
+    in-out property <string> overlay;
+    in property <string> banner;
+    in property <bool> banner-danger;
+    // The other member's key is not the one this device knew: writing waits
+    // until the codes are compared.
+    in property <bool> key-changed;
+    in property <string> safety-code;
+    in property <string> peer;
+    in property <bool> can-manage;
+    in property <string> group-name;
+    in property <[MemberItem]> members;
+    in property <string> error;
+    in property <bool> busy;
+    callback open-info();
+    callback accept-key();
+    callback create-group(string, string);
+    callback add-member(string);
+    callback member-action(string, string);
+    callback rename(string);
+    callback leave();
+    callback new-key();
 }
 
 component Field inherits VerticalLayout {
@@ -363,14 +402,14 @@ component Bubble inherits HorizontalLayout {
     in property <MessageItem> message;
     in property <length> bubble-max;
     callback action(string, string);
-    alignment: message.mine ? end : start;
+    alignment: message.system ? center : message.mine ? end : start;
     padding-left: 12px;
     padding-right: 12px;
     padding-top: 3px;
     padding-bottom: 3px;
     Rectangle {
         max-width: root.bubble-max;
-        background: message.mine ? Theme.accent-soft : Theme.panel;
+        background: message.system ? transparent : message.mine ? Theme.accent-soft : Theme.panel;
         border-radius: 12px;
         accessible-role: text;
         accessible-label: (message.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
@@ -411,17 +450,206 @@ component Bubble inherits HorizontalLayout {
             }
             if message.text != "": Text {
                 text: message.text;
-                color: Theme.text;
+                color: message.system ? Theme.muted : Theme.text;
                 wrap: word-wrap;
-                font-size: 14px;
+                font-size: message.system ? 12px : 14px;
+                horizontal-alignment: message.system ? center : left;
             }
-            Text {
+            if !message.system: Text {
                 text: (message.edited ? "edited · " : "") + message.time
                     + (message.status == "read" ? " ✓✓" : message.status == "sent" ? " ✓" : message.status == "sending" ? " …" : message.status == "failed" ? " ⚠" : "");
                 color: message.status == "failed" ? Theme.danger : Theme.muted;
                 font-size: 11px;
                 horizontal-alignment: right;
             }
+        }
+    }
+}
+
+// A dialog over the window: a dimmed backdrop that closes it, and a card.
+component Dialog inherits Rectangle {
+    in property <length> card-width: 420px;
+    background: #00000080;
+    TouchArea {
+        clicked => { Groups.overlay = ""; }
+    }
+    card := Rectangle {
+        width: root.card-width;
+        height: min(root.height - 48px, content.preferred-height);
+        background: Theme.panel;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.panel-alt;
+        // Clicks on the card do not reach the backdrop.
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            @children
+        }
+    }
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+component Note inherits Text {
+    color: Theme.text-soft;
+    wrap: word-wrap;
+    font-size: 13px;
+}
+
+component NewGroupDialog inherits Dialog {
+    property <string> name;
+    property <string> people;
+    Heading { text: "New group"; }
+    Field {
+        label: "Name";
+        text <=> root.name;
+    }
+    Field {
+        label: "Members";
+        placeholder: "@ann, @bob";
+        text <=> root.people;
+        accepted => { Groups.create-group(root.name, root.people); }
+    }
+    Note { text: "Who is in the group is signed by you, and its key is shared only with them."; }
+    if Groups.error != "": Text {
+        text: Groups.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    PrimaryButton {
+        text: Groups.busy ? "Creating…" : "Create";
+        enabled: !Groups.busy && root.name != "" && root.people != "";
+        clicked => { Groups.create-group(root.name, root.people); }
+    }
+}
+
+component SafetyDialog inherits Dialog {
+    Heading { text: "Safety code with @" + Groups.peer; }
+    Text {
+        text: Groups.safety-code;
+        color: Theme.text;
+        font-size: 20px;
+        font-family: "monospace";
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+    Note {
+        text: "Compare it with the code @" + Groups.peer + " sees for this chat, in person or over another app. If both are the same, your messages are readable only by the two of you.";
+    }
+    if Groups.key-changed: Note {
+        text: "The security key of @" + Groups.peer + " has changed. That happens when they set up encryption again, but it can also mean someone is trying to read the chat. Write only after you have compared the codes.";
+        color: Theme.danger;
+    }
+    if Groups.key-changed: PrimaryButton {
+        text: "The codes are the same";
+        clicked => { Groups.accept-key(); }
+    }
+}
+
+component MemberRow inherits Rectangle {
+    in property <MemberItem> member;
+    height: 40px;
+    HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: member.online ? Theme.online : transparent;
+            }
+        }
+        Text {
+            text: (member.me ? "You" : "@" + member.name) + (member.role == "member" ? "" : " · " + member.role);
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if Groups.can-manage && !member.me && member.role != "owner": LinkButton {
+            width: 92px;
+            y: (parent.height - self.height) / 2;
+            text: member.role == "admin" ? "Make member" : "Make admin";
+            clicked => { Groups.member-action(member.role == "admin" ? "member" : "admin", member.id); }
+        }
+        if Groups.can-manage && !member.me && member.role != "owner": LinkButton {
+            width: 60px;
+            y: (parent.height - self.height) / 2;
+            text: "Remove";
+            clicked => { Groups.member-action("remove", member.id); }
+        }
+    }
+}
+
+component GroupDialog inherits Dialog {
+    card-width: 460px;
+    property <string> name: Groups.group-name;
+    property <string> newcomer;
+    Heading { text: Groups.group-name; }
+    if Groups.banner != "": Note {
+        text: Groups.banner;
+        color: Groups.banner-danger ? Theme.danger : Theme.text-soft;
+    }
+    if Groups.can-manage: HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            text <=> root.name;
+            accessible-label: "Group name";
+            accepted => { Groups.rename(root.name); }
+        }
+        LinkButton {
+            width: 60px;
+            y: (parent.height - self.height) / 2;
+            text: "Rename";
+            clicked => { Groups.rename(root.name); }
+        }
+    }
+    Text {
+        text: Groups.members.length + " members";
+        color: Theme.muted;
+        font-size: 12px;
+    }
+    ListView {
+        min-height: 120px;
+        preferred-height: min(Groups.members.length * 40px, 280px);
+        for member in Groups.members: MemberRow { member: member; }
+    }
+    if Groups.can-manage: HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            placeholder-text: "Add: @username";
+            text <=> root.newcomer;
+            accessible-label: "Add a member by username";
+            accepted => { Groups.add-member(root.newcomer); root.newcomer = ""; }
+        }
+        LinkButton {
+            width: 40px;
+            y: (parent.height - self.height) / 2;
+            text: "Add";
+            clicked => { Groups.add-member(root.newcomer); root.newcomer = ""; }
+        }
+    }
+    if Groups.error != "": Text {
+        text: Groups.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        if Groups.can-manage: LinkButton {
+            text: "New key";
+            clicked => { Groups.new-key(); }
+        }
+        LinkButton {
+            text: "Leave the group";
+            clicked => { Groups.leave(); }
         }
     }
 }
@@ -495,11 +723,18 @@ component ChatScreen inherits Rectangle {
                     padding-left: 12px;
                     padding-right: 12px;
                     padding-bottom: 8px;
+                    spacing: 8px;
                     LineEdit {
                         placeholder-text: "New chat: @username";
                         text <=> root.search;
                         accessible-label: "Start a chat with a username";
                         accepted => { root.new-chat(self.text); }
+                    }
+                    LinkButton {
+                        width: 74px;
+                        y: (parent.height - self.height) / 2;
+                        text: "New group";
+                        clicked => { Groups.overlay = "new-group"; }
                     }
                 }
                 if root.status != "": Text {
@@ -532,19 +767,42 @@ component ChatScreen inherits Rectangle {
                 background: Theme.surface;
                 HorizontalLayout {
                     padding-left: 16px;
-                    VerticalLayout {
-                        alignment: center;
-                        Text {
-                            text: root.chat-title;
-                            color: Theme.text;
-                            font-weight: 700;
-                            font-size: 15px;
+                    padding-right: 16px;
+                    title-area := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Groups.open-info(); }
+                        accessible-role: button;
+                        accessible-label: root.chat-title + ", details";
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: root.chat-title;
+                                color: Theme.text;
+                                font-weight: 700;
+                                font-size: 15px;
+                            }
+                            if root.chat-subtitle != "": Text {
+                                text: root.chat-subtitle;
+                                color: Theme.muted;
+                                font-size: 12px;
+                            }
                         }
-                        if root.chat-subtitle != "": Text {
-                            text: root.chat-subtitle;
-                            color: Theme.muted;
-                            font-size: 12px;
-                        }
+                    }
+                }
+            }
+            if Groups.banner != "": Rectangle {
+                background: Theme.panel;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Groups.open-info(); }
+                }
+                HorizontalLayout {
+                    padding: 10px;
+                    Text {
+                        text: Groups.banner;
+                        color: Groups.banner-danger ? Theme.danger : Theme.text-soft;
+                        wrap: word-wrap;
+                        font-size: 13px;
                     }
                 }
             }
@@ -581,9 +839,15 @@ component ChatScreen inherits Rectangle {
                             clicked => { root.cancel-edit(); }
                         }
                     }
+                    if Groups.key-changed: Text {
+                        text: "Writing waits until you compare the safety code.";
+                        color: Theme.danger;
+                        font-size: 12px;
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         composer := TextEdit {
+                            enabled: !Groups.key-changed;
                             height: 64px;
                             wrap: word-wrap;
                             text <=> root.draft;
@@ -601,7 +865,7 @@ component ChatScreen inherits Rectangle {
                             width: 88px;
                             y: (parent.height - self.height) / 2;
                             text: root.editing != "" ? "Save" : "Send";
-                            enabled: root.draft != "";
+                            enabled: root.draft != "" && !Groups.key-changed;
                             clicked => { root.send(); }
                         }
                     }
@@ -610,6 +874,9 @@ component ChatScreen inherits Rectangle {
         }
         }
     }
+    if Groups.overlay == "new-group": NewGroupDialog { }
+    if Groups.overlay == "safety": SafetyDialog { }
+    if Groups.overlay == "group": GroupDialog { }
 }
 
 export component AppWindow inherits Window {

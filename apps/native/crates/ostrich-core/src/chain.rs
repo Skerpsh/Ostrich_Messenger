@@ -142,6 +142,11 @@ struct Parsed<'a> {
     payload: &'a str,
 }
 
+/// The kind and payload of an event's signed text, if it is well formed.
+pub fn event_kind_and_payload(body: &str) -> Option<(&str, &str)> {
+    parse_event(body).map(|p| (p.kind, p.payload))
+}
+
 fn parse_event(body: &str) -> Option<Parsed<'_>> {
     let f: Vec<&str> = body.split('\n').collect();
     if f.len() != 7 || f[0] != EVENT_PREFIX || !SEQ.is_match(f[2]) || !UUID.is_match(f[5]) {

@@ -3,7 +3,10 @@
 
 use ostrich_core::api::{Chat, Message};
 use ostrich_core::crypto::{self, Decrypted};
-use ostrich_core::group;
+use std::collections::{BTreeMap, HashMap};
+
+use ostrich_core::group::{self, GroupKey};
+use ostrich_core::groups::{self as groups_api, SignedGroup};
 use ostrich_core::payload::{self, CallOutcome};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -14,14 +17,22 @@ use crate::{ChatItem, MessageItem};
 pub struct Me<'a> {
     pub id: &'a str,
     pub private_key: &'a [u8; 32],
+    /// The groups' keys this device has, by chat and epoch.
+    pub group_keys: &'a HashMap<String, BTreeMap<u32, GroupKey>>,
+    /// The groups' signed members as last checked, by chat.
+    pub signed: &'a HashMap<String, SignedGroup>,
+}
+
+impl Me<'_> {
+    fn group_key(&self, chat_id: &str, epoch: u32) -> Option<&[u8; 32]> {
+        self.group_keys.get(chat_id)?.get(&epoch).map(|k| &**k)
+    }
 }
 
 pub fn decrypt(me: &Me, chat: &Chat, message_id: &str, sender_id: &str, content: &str) -> Decrypted {
     if chat.kind == "group" {
         if content.starts_with(group::PREFIX_GROUP) {
-            // Group keys come with the groups stage; until then such
-            // messages are shown as not readable here.
-            return Decrypted::Failed;
+            return group::decrypt_group_message(content, message_id, sender_id, |e| me.group_key(&chat.id, e), &chat.id);
         }
         return crypto::decrypt_message(content, message_id, sender_id, None, "", &chat.id);
     }
@@ -91,10 +102,16 @@ fn describe(plain: &str, own: bool) -> (String, String) {
 pub fn preview(me: &Me, chat: &Chat) -> String {
     let Some(last) = &chat.last_message else { return String::new() };
     if last.kind == "system" {
-        return "Group changed".into();
+        return groups_api::system_text(&last.sender_id, &last.sender_username, &last.content, me.id);
     }
     let own = last.sender_id == me.id;
-    let prefix = if own { "You: " } else { "" };
+    let prefix = if own {
+        "You: ".to_owned()
+    } else if chat.kind == "group" && !last.sender_username.is_empty() {
+        format!("{}: ", last.sender_username)
+    } else {
+        String::new()
+    };
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
             let (text, files) = describe(&plain, own);
@@ -106,10 +123,15 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
     }
 }
 
-pub fn chat_title(chat: &Chat) -> String {
+/// The group's name and photo, if its key is here.
+pub fn group_info(me: &Me, chat: &Chat) -> Option<group::GroupInfo> {
+    group::decrypt_group_info(&chat.encrypted_info, |e| me.group_key(&chat.id, e), &chat.id)
+}
+
+pub fn chat_title(me: &Me, chat: &Chat) -> String {
     match chat.kind.as_str() {
         "saved" => "Saved messages".into(),
-        "group" => "Group".into(),
+        "group" => group_info(me, chat).map(|i| i.name).unwrap_or_else(|| "Group".into()),
         _ if chat.username.is_empty() => "Deleted account".into(),
         _ => chat.username.clone(),
     }
@@ -118,7 +140,7 @@ pub fn chat_title(chat: &Chat) -> String {
 pub fn chat_item(me: &Me, chat: &Chat) -> ChatItem {
     ChatItem {
         id: chat.id.clone().into(),
-        title: chat_title(chat).into(),
+        title: chat_title(me, chat).into(),
         preview: preview(me, chat).into(),
         time: chat
             .last_message
@@ -134,8 +156,22 @@ pub fn chat_item(me: &Me, chat: &Chat) -> ChatItem {
 
 pub fn message_item(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, status: Option<&str>) -> MessageItem {
     let own = m.sender_id == me.id;
-    let (text, files, warning) = if m.kind == "system" {
-        (String::new(), String::new(), "The group changed".to_owned())
+    let system = m.kind == "system";
+    let (text, files, warning) = if system {
+        let mut text = groups_api::system_text(&m.sender_id, &m.sender_username, &m.content, me.id);
+        let unsigned = me.signed.get(&chat.id).is_some_and(|g| g.system_unsigned(&m.content));
+        if unsigned {
+            text.push_str(" (not signed by an admin)");
+        }
+        (
+            text,
+            String::new(),
+            if unsigned {
+                "This change does not check out".to_owned()
+            } else {
+                String::new()
+            },
+        )
     } else {
         match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
             Decrypted::Ok(plain) => {
@@ -175,5 +211,6 @@ pub fn message_item(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>,
         warning: warning.into(),
         files: files.into(),
         editable,
+        system,
     }
 }

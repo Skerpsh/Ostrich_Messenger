@@ -103,6 +103,8 @@ pub struct SignedGroup {
     pub unconfirmed: Vec<GroupMember>,
     /// Who the server lists.
     pub listed: Vec<GroupMember>,
+    /// The signed events, to check the server's messages about the group.
+    pub events: Vec<SignedEvent>,
 }
 
 impl SignedGroup {
@@ -124,6 +126,39 @@ impl SignedGroup {
             ),
             ChainStatus::None => ("This group's members are not signed yet: an admin's updated app signs them when they open it.".into(), false),
             ChainStatus::Ok => (String::new(), false),
+        }
+    }
+
+    /// A message the server wrote about the group names a signed event
+    /// (seq) that is missing or says something else.
+    pub fn system_unsigned(&self, content: &str) -> bool {
+        if self.status == ChainStatus::None {
+            return false;
+        }
+        let Ok(event) = serde_json::from_str::<SystemEvent>(content) else {
+            return false;
+        };
+        let Some(seq) = event.seq else { return false };
+        let wanted = match event.kind.as_str() {
+            "created" => "start",
+            "added" => "add",
+            "removed" => "remove",
+            "left" => "gone",
+            "role" => "role",
+            _ => "",
+        };
+        let target = event
+            .users
+            .first()
+            .or(event.user.as_ref())
+            .map(|u| u.id.to_lowercase())
+            .unwrap_or_default();
+        match self.events.iter().find(|e| e.seq == seq) {
+            Some(signed) => match chain::event_kind_and_payload(&signed.body) {
+                Some((kind, payload)) => kind != wanted || !payload.starts_with(&target),
+                None => true,
+            },
+            None => true,
         }
     }
 
@@ -159,6 +194,61 @@ impl SignedGroup {
                 ..Default::default()
             })
             .collect()
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SystemUser {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    username: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SystemEvent {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    users: Vec<SystemUser>,
+    #[serde(default)]
+    user: Option<SystemUser>,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    seq: Option<u32>,
+}
+
+/// What a message the server wrote about a group says, e.g. "@ann added
+/// @bob".
+pub fn system_text(sender_id: &str, sender_username: &str, content: &str, own_id: &str) -> String {
+    let name = |u: &SystemUser| {
+        if u.id == own_id {
+            "you".to_owned()
+        } else {
+            format!("@{}", u.username)
+        }
+    };
+    let actor = if sender_id == own_id {
+        "You".to_owned()
+    } else {
+        format!("@{sender_username}")
+    };
+    let Ok(event) = serde_json::from_str::<SystemEvent>(content) else {
+        return "Group changed".into();
+    };
+    let names = event.users.iter().map(name).collect::<Vec<_>>().join(", ");
+    match (event.kind.as_str(), &event.user) {
+        ("created", _) => format!("{actor} created the group"),
+        ("added", _) => format!("{actor} added {names}"),
+        ("removed", _) => format!("{actor} removed {names}"),
+        ("left", _) => format!("{actor} left the group"),
+        ("role", Some(u)) if event.role == "admin" => format!("{actor} made {} an admin", name(u)),
+        ("role", Some(u)) => format!("{actor} made {} a member", name(u)),
+        ("info", _) => format!("{actor} changed the group's name or photo"),
+        ("owner", Some(u)) if u.id == own_id => "You are now the owner".into(),
+        ("owner", Some(u)) => format!("@{} is now the owner", u.username),
+        _ => "Group changed".into(),
     }
 }
 
@@ -298,16 +388,16 @@ impl Client {
             .map(drop)
     }
 
-    async fn load_chain(&self, chat_id: &str) -> Result<(ChainStatus, Option<ChainState>)> {
+    async fn load_chain(&self, chat_id: &str) -> Result<(ChainStatus, Option<ChainState>, Vec<SignedEvent>)> {
         let events = self.group_events(chat_id).await?;
         if events.is_empty() {
-            return Ok((ChainStatus::None, None));
+            return Ok((ChainStatus::None, None, events));
         }
         let result = chain::verify_chain(chat_id, &events);
         Ok(if result.ok {
-            (ChainStatus::Ok, result.state)
+            (ChainStatus::Ok, result.state, events)
         } else {
-            (ChainStatus::Broken, None)
+            (ChainStatus::Broken, None, events)
         })
     }
 
@@ -382,7 +472,7 @@ impl Client {
                 break;
             }
             match self.load_chain(chat_id).await {
-                Ok((ChainStatus::Ok, Some(next))) => state = next,
+                Ok((ChainStatus::Ok, Some(next), _)) => state = next,
                 _ => break,
             }
         }
@@ -400,7 +490,7 @@ impl Client {
             Err(e) => return (out, Err(e)),
         };
         out.listed = listed.clone();
-        let (mut status, mut state) = match self.load_chain(chat_id).await {
+        let (mut status, mut state, mut events) = match self.load_chain(chat_id).await {
             Ok(r) => r,
             Err(e) => return (out, Err(e)),
         };
@@ -408,14 +498,22 @@ impl Client {
             if let Err(e) = self.start_chain(me, chat_id, &listed, known).await {
                 return (out, Err(e));
             }
-            (status, state) = match self.load_chain(chat_id).await {
+            (status, state, events) = match self.load_chain(chat_id).await {
                 Ok(r) => r,
                 Err(e) => return (out, Err(e)),
             };
         }
         if let (ChainStatus::Ok, Some(s)) = (status, state.take()) {
-            state = Some(self.give_signing_keys(me, chat_id, s, &listed).await);
+            let before = s.seq;
+            let s = self.give_signing_keys(me, chat_id, s, &listed).await;
+            if s.seq != before
+                && let Ok(fresh) = self.group_events(chat_id).await
+            {
+                events = fresh;
+            }
+            state = Some(s);
         }
+        out.events = events;
         out.status = status;
         let Some(state) = state.filter(|_| status == ChainStatus::Ok) else {
             return (
@@ -583,6 +681,39 @@ impl Client {
             .map(drop)
     }
 
+    /// The group's key to write with now: its keys are fetched again (the
+    /// server refused a message because the key changed), and if someone
+    /// left, this member makes the next key first. Keys found are added to
+    /// `keys`; returns the chat as it is now and the epoch to use.
+    pub async fn key_to_send(
+        &self,
+        me: Me<'_>,
+        chat_id: &str,
+        keys: &mut BTreeMap<u32, GroupKey>,
+        known: &mut KnownKeys,
+    ) -> Result<(Chat, u32)> {
+        let chat = self
+            .chats()
+            .await?
+            .into_iter()
+            .find(|c| c.id == chat_id && c.kind == "group")
+            .ok_or_else(|| refused("you are no longer in this group"))?;
+        let got = unwrap_keys(chat_id, &self.group_keys(chat_id).await?, me, known, |e| keys.contains_key(&e));
+        keys.extend(got.keys);
+        let mut epoch = chat.key_epoch;
+        if chat.rotation_needed {
+            let info = group::decrypt_group_info(&chat.encrypted_info, |e| keys.get(&e).map(|k| &**k), chat_id)
+                .ok_or_else(|| refused("the group's key has not loaded yet"))?;
+            let (next, key) = self.rotate_key(me, &chat, &info, known).await?;
+            keys.insert(next, key);
+            epoch = next;
+        }
+        if !keys.contains_key(&epoch) {
+            return Err(refused("the group's key has not loaded yet"));
+        }
+        Ok((chat, epoch))
+    }
+
     pub async fn leave_group(&self, me: Me<'_>, chat_id: &str) -> Result<()> {
         self.request::<Value>(
             Method::DELETE,
@@ -591,5 +722,64 @@ impl Client {
         )
         .await
         .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_texts() {
+        let c = r#"{"type":"added","users":[{"id":"b","username":"bob"},{"id":"me","username":"x"}],"seq":2}"#;
+        assert_eq!(system_text("a", "ann", c, "me"), "@ann added @bob, you");
+        assert_eq!(
+            system_text("me", "x", r#"{"type":"created","seq":0}"#, "me"),
+            "You created the group"
+        );
+        assert_eq!(
+            system_text(
+                "a",
+                "ann",
+                r#"{"type":"role","user":{"id":"b","username":"bob"},"role":"admin"}"#,
+                "me"
+            ),
+            "@ann made @bob an admin"
+        );
+        assert_eq!(system_text("a", "ann", "nonsense", "me"), "Group changed");
+    }
+
+    #[test]
+    fn unsigned_system_messages_are_caught() {
+        let key = [7u8; 32];
+        let me = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let bob = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        let start = chain::make_event(
+            None,
+            "chat",
+            "start",
+            me,
+            &chain::start_payload(&[ChainMember {
+                id: me.into(),
+                role: Role::Owner,
+                public_key: crypto::public_key_of(&key),
+                signing_key: crypto::signing_key_of(&key),
+            }]),
+            &key,
+        );
+        let g = SignedGroup {
+            status: ChainStatus::Ok,
+            events: vec![start],
+            ..Default::default()
+        };
+        assert!(!g.system_unsigned(r#"{"type":"created","seq":0}"#));
+        // The server says Bob was added in event 1, which does not exist.
+        let added = format!(r#"{{"type":"added","users":[{{"id":"{bob}","username":"bob"}}],"seq":1}}"#);
+        assert!(g.system_unsigned(&added));
+        // Event 0 is the start, not an add.
+        let wrong = format!(r#"{{"type":"added","users":[{{"id":"{bob}","username":"bob"}}],"seq":0}}"#);
+        assert!(g.system_unsigned(&wrong));
+        // Without a seq (made before signing) it is not judged.
+        assert!(!g.system_unsigned(r#"{"type":"added","users":[]}"#));
     }
 }
