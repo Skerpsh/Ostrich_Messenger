@@ -148,7 +148,8 @@ it until it can use it too).
 | Desktop app: safety codes | the code of a direct chat; a contact's changed key stops writing until the codes are compared |
 | Desktop app: files and photos | choose files (up to 10, 25 MB each) with the system's file dialog (on Linux through the desktop portal), encrypt and upload with the hash the message carries, photos shown in the chat and large, files saved where asked; downloads checked against the hash and fetched through short-lived links where the server gives them, with the session otherwise; checked by hand with the current app both ways |
 | Desktop app: voice messages | record from the microphone into AAC in MP4 (64 kbit/s mono, the format the phones send and every app plays), with the waveform and length the apps show; play AAC in MP4 (also with the index at the end, as phones write it) and Opus in WebM or Ogg (from browsers without AAC); checked with generated audio through a file-backed sound device, and the current app plays what the new one records |
-| Desktop app: replies, reactions, forwarding | not yet |
+| Desktop app: replies, reactions, forwarding | reply with the quote shown in both bubbles, react from the message's menu (the apps' eight emoji; tapping one's own takes it back), live reactions from others, forward text and files to another chat with "Forwarded from" (files copied on the server, same keys; sealed letters only once opened; in duress only to safe chats); checked by hand with the current app both ways |
+| Desktop app: still missing against the current app | pinned messages, mentions, link previews (shown but not made), emoji picker, search, chat look (wallpaper, accent), sealed letters, "If I disappear", rooms, devices and QR login, recovery, contacts' profile photos, drafts, offline cache and outbox, calls |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

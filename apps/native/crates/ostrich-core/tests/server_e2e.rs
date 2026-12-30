@@ -150,6 +150,20 @@ async fn two_accounts_talk_end_to_end() {
         Decrypted::Ok("edited".into())
     );
     b.mark_read(&chat.id, &id).await.unwrap();
+
+    // A reaction, changed, then taken back; the sender sees it live.
+    let r = b.set_reaction(&chat.id, &id, Some("👍")).await.unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!((r[0].emoji.as_str(), r[0].user_id.as_str()), ("👍", bob.user.id.as_str()));
+    let r = b.set_reaction(&chat.id, &id, Some("🔥")).await.unwrap();
+    assert_eq!(r.iter().map(|x| x.emoji.as_str()).collect::<Vec<_>>(), ["🔥"]);
+    assert!(b.set_reaction(&chat.id, &id, None).await.unwrap().is_empty());
+    loop {
+        if let Some(Event::Reactions { message_id, .. }) = ws.next_event().await {
+            assert_eq!(message_id, id);
+            break;
+        }
+    }
     a.delete_message(&chat.id, &id).await.unwrap();
     loop {
         if let Some(Event::MessageDeleted { message_id, .. }) = ws.next_event().await {

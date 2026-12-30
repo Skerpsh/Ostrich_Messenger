@@ -87,6 +87,13 @@ export global Files {
     callback save(string, string);
 }
 
+export struct ReactionItem {
+    emoji: string,
+    count: int,
+    mine: bool,
+}
+
+
 export struct MessageItem {
     id: string,
     mine: bool,
@@ -101,6 +108,12 @@ export struct MessageItem {
     // A call or a sealed letter, said in a line.
     files: string,
     attachments: [FileItem],
+    // "Forwarded from @someone".
+    forwarded: string,
+    // The message it answers.
+    quote-sender: string,
+    quote-text: string,
+    reactions: [ReactionItem],
     // Own, sent message that can be edited and deleted.
     editable: bool,
     // Written by the server about a group (someone joined, left...).
@@ -111,6 +124,16 @@ export struct ChatChoice {
     id: string,
     title: string,
     picked: bool,
+}
+
+// Replying and forwarding.
+export global Talk {
+    // The message being answered, as the composer shows it.
+    in property <string> replying;
+    // Chats to forward to.
+    in property <[ChatChoice]> targets;
+    callback cancel-reply();
+    callback forward-to(string);
 }
 
 // Settings: privacy, the app lock with its wipe and duress PINs, the account.
@@ -649,7 +672,27 @@ component Bubble inherits HorizontalLayout {
         accessible-role: text;
         accessible-label: (message.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
         ContextMenuArea {
+            enabled: !message.system;
             Menu {
+                MenuItem {
+                    title: "Reply";
+                    activated => { root.action("Reply", message.id); }
+                }
+                Menu {
+                    title: "React";
+                    MenuItem { title: "👍"; activated => { root.action("React:👍", message.id); } }
+                    MenuItem { title: "❤️"; activated => { root.action("React:❤️", message.id); } }
+                    MenuItem { title: "😂"; activated => { root.action("React:😂", message.id); } }
+                    MenuItem { title: "😮"; activated => { root.action("React:😮", message.id); } }
+                    MenuItem { title: "😢"; activated => { root.action("React:😢", message.id); } }
+                    MenuItem { title: "🔥"; activated => { root.action("React:🔥", message.id); } }
+                    MenuItem { title: "🙏"; activated => { root.action("React:🙏", message.id); } }
+                    MenuItem { title: "👎"; activated => { root.action("React:👎", message.id); } }
+                }
+                MenuItem {
+                    title: "Forward";
+                    activated => { root.action("Forward", message.id); }
+                }
                 MenuItem {
                     title: "Copy";
                     activated => { root.action("Copy", message.id); }
@@ -663,44 +706,106 @@ component Bubble inherits HorizontalLayout {
                     activated => { root.action("Delete", message.id); }
                 }
             }
-        }
-        VerticalLayout {
-            padding: 10px;
-            spacing: 4px;
-            if message.sender != "" && !message.mine: Text {
-                text: message.sender;
-                color: Theme.accent;
-                font-size: 12px;
-                font-weight: 600;
-            }
-            if message.warning != "": Text {
-                text: message.warning;
-                color: Theme.danger;
-                font-size: 12px;
-            }
-            for file in message.attachments: FileRow {
-                file: file;
-                message-id: message.id;
-                room: root.bubble-max - 20px;
-            }
-            if message.files != "": Text {
-                text: message.files;
-                color: Theme.text-soft;
-                font-size: 13px;
-            }
-            if message.text != "": Text {
-                text: message.text;
-                color: message.system ? Theme.muted : Theme.text;
-                wrap: word-wrap;
-                font-size: message.system ? 12px : 14px;
-                horizontal-alignment: message.system ? center : left;
-            }
-            if !message.system: Text {
-                text: (message.edited ? "edited · " : "") + message.time
-                    + (message.status == "read" ? " ✓✓" : message.status == "sent" ? " ✓" : message.status == "sending" ? " …" : message.status == "failed" ? " ⚠" : "");
-                color: message.status == "failed" ? Theme.danger : Theme.muted;
-                font-size: 11px;
-                horizontal-alignment: right;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 4px;
+                if message.sender != "" && !message.mine: Text {
+                    text: message.sender;
+                    color: Theme.accent;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                if message.warning != "": Text {
+                    text: message.warning;
+                    color: Theme.danger;
+                    font-size: 12px;
+                }
+                if message.forwarded != "": Text {
+                    text: message.forwarded;
+                    color: Theme.accent;
+                    font-size: 12px;
+                    font-italic: true;
+                }
+                if message.quote-sender != "": HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+                    VerticalLayout {
+                        Text {
+                            text: message.quote-sender;
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: message.quote-text;
+                            color: Theme.text-soft;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                }
+                for file in message.attachments: FileRow {
+                    file: file;
+                    message-id: message.id;
+                    room: root.bubble-max - 20px;
+                }
+                if message.files != "": Text {
+                    text: message.files;
+                    color: Theme.text-soft;
+                    font-size: 13px;
+                }
+                if message.text != "": Text {
+                    text: message.text;
+                    color: message.system ? Theme.muted : Theme.text;
+                    wrap: word-wrap;
+                    font-size: message.system ? 12px : 14px;
+                    horizontal-alignment: message.system ? center : left;
+                }
+                if message.reactions.length > 0: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for r in message.reactions: Rectangle {
+                        height: 24px;
+                        border-radius: 12px;
+                        background: r.mine ? Theme.accent-soft : Theme.panel-alt;
+                        border-width: r.mine ? 1px : 0;
+                        border-color: Theme.accent;
+                        accessible-role: button;
+                        accessible-label: r.emoji + " " + r.count + (r.mine ? ", yours" : "");
+                        accessible-action-default => { root.action("React:" + r.emoji, message.id); }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.action("React:" + r.emoji, message.id); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 4px;
+                            Text {
+                                text: r.emoji;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: r.count;
+                                color: Theme.text-soft;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if !message.system: Text {
+                    text: (message.edited ? "edited · " : "") + message.time
+                        + (message.status == "read" ? " ✓✓" : message.status == "sent" ? " ✓" : message.status == "sending" ? " …" : message.status == "failed" ? " ⚠" : "");
+                    color: message.status == "failed" ? Theme.danger : Theme.muted;
+                    font-size: 11px;
+                    horizontal-alignment: right;
+                }
             }
         }
     }
@@ -789,6 +894,38 @@ component SafetyDialog inherits Dialog {
     if Groups.key-changed: PrimaryButton {
         text: "The codes are the same";
         clicked => { Groups.accept-key(); }
+    }
+}
+
+// Choosing the chat a message goes to.
+component ForwardDialog inherits Dialog {
+    Heading { text: "Forward to"; }
+    ScrollView {
+        height: min(360px, Talk.targets.length * 40px);
+        VerticalLayout {
+            alignment: start;
+            for target in Talk.targets: Rectangle {
+                height: 40px;
+                border-radius: 8px;
+                background: touch.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: "Forward to " + target.title;
+                accessible-action-default => { Talk.forward-to(target.id); }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Talk.forward-to(target.id); }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        text: target.title;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1348,6 +1485,26 @@ component ChatScreen inherits Rectangle {
                             clicked => { root.cancel-edit(); }
                         }
                     }
+                    if Talk.replying != "" && root.editing == "": HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                        }
+                        Text {
+                            text: "Reply to " + Talk.replying;
+                            color: Theme.text-soft;
+                            font-size: 12px;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        LinkButton {
+                            text: "Cancel";
+                            clicked => { Talk.cancel-reply(); }
+                        }
+                    }
                     if Files.picked.length > 0: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
@@ -1510,6 +1667,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "group": GroupDialog { }
     if Groups.overlay == "settings": SettingsDialog { }
     if Groups.overlay == "photo": PhotoViewer { }
+    if Groups.overlay == "forward": ForwardDialog { }
 }
 
 export component AppWindow inherits Window {
