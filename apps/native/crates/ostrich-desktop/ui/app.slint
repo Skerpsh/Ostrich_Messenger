@@ -2,7 +2,7 @@
 // src/ (Rust); this file only lays out what it is given and reports what the
 // user does through callbacks.
 
-import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint } from "std-widgets.slint";
+import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint, ScrollView, Switch, CheckBox } from "std-widgets.slint";
 export { Palette }
 
 // The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
@@ -49,6 +49,45 @@ export struct MessageItem {
     editable: bool,
     // Written by the server about a group (someone joined, left...).
     system: bool,
+}
+
+export struct ChatChoice {
+    id: string,
+    title: string,
+    picked: bool,
+}
+
+// Settings: privacy, the app lock with its wipe and duress PINs, the account.
+export global Prefs {
+    in property <string> version;
+    // Opened with the duress PIN: a plain app lock shows, nothing else of it.
+    in property <bool> duress;
+    in property <bool> lock-on;
+    in property <bool> wipe-on;
+    in property <bool> wipe-after-tries;
+    // -1: only at start; 0: at once; else minutes away.
+    in property <int> background: -1;
+    in property <bool> duress-on;
+    in property <[ChatChoice]> safe-chats;
+    in property <[ChatChoice]> alert-chats;
+    in-out property <string> alert-text;
+    in property <bool> alert-on;
+    in property <bool> show-presence;
+    in property <bool> read-receipts;
+    in property <string> error;
+    in property <string> notice;
+    // A change asked for with PINs: "" or on, change, off, wipe-on,
+    // wipe-off, duress-on, duress-off.
+    in-out property <string> flow;
+    callback open();
+    callback submit-flow(string, string, string);
+    callback set-wipe-after(bool);
+    callback set-background(int);
+    callback toggle-safe(string);
+    callback save-alert(string, string);
+    callback set-privacy(bool, bool);
+    callback logout();
+    callback logout-all();
 }
 
 export struct MemberItem {
@@ -654,6 +693,224 @@ component GroupDialog inherits Dialog {
     }
 }
 
+component SectionTitle inherits Text {
+    color: Theme.accent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 30px;
+    min-width: label.preferred-width + 20px;
+    border-radius: 15px;
+    background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.panel-alt;
+    accessible-role: radio-button;
+    accessible-checked: selected;
+    accessible-label: root.text;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    label := Text {
+        text: root.text;
+        color: selected ? Theme.accent : Theme.text;
+        font-size: 13px;
+    }
+}
+
+// The PINs a change asks for: the current one where it matters, a new one
+// twice.
+component PinFlow inherits VerticalLayout {
+    property <string> current;
+    property <string> new;
+    property <string> repeat;
+    property <bool> asks-current: Prefs.flow != "on";
+    property <bool> asks-new: Prefs.flow == "on" || Prefs.flow == "change" || Prefs.flow == "wipe-on" || Prefs.flow == "duress-on";
+    spacing: 8px;
+    alignment: start;
+    Heading {
+        text: Prefs.flow == "on" ? "Choose a PIN" : Prefs.flow == "change" ? "Change PIN" : Prefs.flow == "off" ? "Turn off app lock"
+            : Prefs.flow == "wipe-on" ? "Choose a wipe PIN" : Prefs.flow == "wipe-off" ? "Remove the wipe PIN"
+            : Prefs.flow == "duress-on" ? "Choose a duress PIN" : "Turn off Head in the sand";
+    }
+    if Prefs.flow == "wipe-on": Note { text: "Typed at the lock screen, it wipes Ostrich from this device: the session ends and its data goes."; }
+    if Prefs.flow == "duress-on": Note { text: "Typed at the lock screen, it opens Ostrich showing only the chats you choose as safe."; }
+    if root.asks-current: Field {
+        label: "Current PIN";
+        input-type: InputType.password;
+        text <=> root.current;
+    }
+    if root.asks-new: Field {
+        label: "New PIN (4 digits)";
+        input-type: InputType.password;
+        text <=> root.new;
+    }
+    if root.asks-new: Field {
+        label: "The new PIN again";
+        input-type: InputType.password;
+        text <=> root.repeat;
+        accepted => { Prefs.submit-flow(root.current, root.new, root.repeat); }
+    }
+    if Prefs.error != "": Text {
+        text: Prefs.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        PrimaryButton {
+            text: "Save";
+            clicked => { Prefs.submit-flow(root.current, root.new, root.repeat); }
+        }
+        LinkButton {
+            width: 60px;
+            y: (parent.height - self.height) / 2;
+            text: "Cancel";
+            clicked => { Prefs.flow = ""; Prefs.error = ""; }
+        }
+    }
+}
+
+component SettingsDialog inherits Dialog {
+    card-width: 480px;
+    property <string> alert-chat;
+    Heading { text: "Settings"; }
+    ScrollView {
+        preferred-height: min(560px, root.height - 140px);
+        VerticalLayout {
+            padding-right: 12px;
+            spacing: 10px;
+            alignment: start;
+            if Prefs.flow != "": PinFlow { }
+            if Prefs.flow == "": VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                if Prefs.notice != "": Text {
+                    text: Prefs.notice;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                }
+                if !Prefs.duress: SectionTitle { text: "Privacy"; }
+                if !Prefs.duress: Switch {
+                    text: "Show when I'm online";
+                    checked: Prefs.show-presence;
+                    toggled => { Prefs.set-privacy(self.checked, Prefs.read-receipts); }
+                }
+                if !Prefs.duress: Switch {
+                    text: "Read receipts";
+                    checked: Prefs.read-receipts;
+                    toggled => { Prefs.set-privacy(Prefs.show-presence, self.checked); }
+                }
+
+                SectionTitle { text: "App lock"; }
+                if !Prefs.lock-on: Note { text: "Off. With a PIN, Ostrich opens only after it is typed."; }
+                if !Prefs.lock-on: PrimaryButton {
+                    text: "Turn on app lock";
+                    clicked => { Prefs.flow = "on"; }
+                }
+                if Prefs.lock-on: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton { width: 90px; text: "Change PIN"; clicked => { Prefs.flow = "change"; } }
+                    LinkButton { width: 120px; text: "Turn off app lock"; clicked => { Prefs.flow = "off"; } }
+                }
+                if Prefs.lock-on: Text { text: "Lock in the background"; color: Theme.text; }
+                if Prefs.lock-on: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip { text: "Never"; selected: Prefs.background == -1; clicked => { Prefs.set-background(-1); } }
+                    Chip { text: "At once"; selected: Prefs.background == 0; clicked => { Prefs.set-background(0); } }
+                    Chip { text: "1 min"; selected: Prefs.background == 1; clicked => { Prefs.set-background(1); } }
+                    Chip { text: "5 min"; selected: Prefs.background == 5; clicked => { Prefs.set-background(5); } }
+                    Chip { text: "1 hour"; selected: Prefs.background == 60; clicked => { Prefs.set-background(60); } }
+                }
+                if Prefs.lock-on: Note {
+                    text: Prefs.background == -1 ? "Only when Ostrich starts." : Prefs.background == 0 ? "As soon as the window is hidden or minimized."
+                        : "After " + (Prefs.background == 60 ? "an hour" : Prefs.background + " min") + " with the window hidden or minimized.";
+                    color: Theme.muted;
+                }
+
+                if Prefs.lock-on && !Prefs.duress: SectionTitle { text: "Wiping this device"; }
+                if Prefs.lock-on && !Prefs.duress: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton {
+                        width: 150px;
+                        text: Prefs.wipe-on ? "Remove the wipe PIN" : "Set a wipe PIN";
+                        clicked => { Prefs.flow = Prefs.wipe-on ? "wipe-off" : "wipe-on"; }
+                    }
+                }
+                if Prefs.lock-on && !Prefs.duress: Switch {
+                    text: "Wipe after 10 wrong PINs";
+                    checked: Prefs.wipe-after-tries;
+                    toggled => { Prefs.set-wipe-after(self.checked); }
+                }
+
+                if Prefs.lock-on && !Prefs.duress: SectionTitle { text: "Head in the sand"; }
+                if Prefs.lock-on && !Prefs.duress: Note {
+                    text: "A second PIN that opens Ostrich showing only the chats you choose; the others, Saved messages and new chats from other people stay hidden. Only on this device.";
+                }
+                if Prefs.lock-on && !Prefs.duress: LinkButton {
+                    width: 200px;
+                    text: Prefs.duress-on ? "Turn off Head in the sand" : "Set up a duress PIN";
+                    clicked => { Prefs.flow = Prefs.duress-on ? "duress-off" : "duress-on"; }
+                }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Text { text: "Safe chats"; color: Theme.text; }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: VerticalLayout {
+                    for chat in Prefs.safe-chats: CheckBox {
+                        text: chat.title;
+                        checked: chat.picked;
+                        toggled => { Prefs.toggle-safe(chat.id); }
+                    }
+                }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Text { text: "Silent alert"; color: Theme.text; }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Note {
+                    text: "Sent each time the duress PIN opens Ostrich, to a chat that is not shown then.";
+                }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for chat in Prefs.alert-chats: Chip {
+                        text: chat.title;
+                        selected: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
+                        clicked => { root.alert-chat = chat.id; }
+                    }
+                }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: LineEdit {
+                    placeholder-text: "The message";
+                    text <=> Prefs.alert-text;
+                }
+                if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton { width: 90px; text: "Save alert"; clicked => { Prefs.save-alert(root.alert-chat, Prefs.alert-text); } }
+                    if Prefs.alert-on: LinkButton { width: 140px; text: "Turn off the alert"; clicked => { Prefs.save-alert("", ""); } }
+                }
+                if Prefs.error != "": Text {
+                    text: Prefs.error;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+
+                SectionTitle { text: "Account"; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton { width: 60px; text: "Log out"; clicked => { Prefs.logout(); } }
+                    if !Prefs.duress: LinkButton { width: 170px; text: "Log out on all devices"; clicked => { Prefs.logout-all(); } }
+                }
+
+                SectionTitle { text: "About"; }
+                Note { text: "Ostrich " + Prefs.version + ". End-to-end encrypted messenger, MIT licence."; }
+                AboutSlint { }
+            }
+        }
+    }
+}
+
 component ChatScreen inherits Rectangle {
     in property <[ChatItem]> chats;
     in property <[MessageItem]> messages;
@@ -675,7 +932,6 @@ component ChatScreen inherits Rectangle {
     callback typed();
     callback toggle-theme();
     callback logout();
-    callback about();
     callback lock();
     background: Theme.bg;
 
@@ -711,12 +967,8 @@ component ChatScreen inherits Rectangle {
                         clicked => { root.lock(); }
                     }
                     LinkButton {
-                        text: "Log out";
-                        clicked => { root.logout(); }
-                    }
-                    LinkButton {
-                        text: "About";
-                        clicked => { root.about(); }
+                        text: "Settings";
+                        clicked => { Prefs.open(); Groups.overlay = "settings"; }
                     }
                 }
                 HorizontalLayout {
@@ -877,6 +1129,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "new-group": NewGroupDialog { }
     if Groups.overlay == "safety": SafetyDialog { }
     if Groups.overlay == "group": GroupDialog { }
+    if Groups.overlay == "settings": SettingsDialog { }
 }
 
 export component AppWindow inherits Window {
@@ -976,35 +1229,6 @@ export component AppWindow inherits Window {
         toggle-theme => { root.toggle-theme(); }
         logout => { root.logout(); }
         lock => { root.lock(); }
-        about => { about.show(); }
-    }
-
-    about := PopupWindow {
-        x: (root.width - 360px) / 2;
-        y: (root.height - 300px) / 2;
-        width: 360px;
-        Rectangle {
-            background: Theme.panel;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: Theme.panel-alt;
-            VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
-                Text {
-                    text: "Ostrich " + root.version;
-                    color: Theme.text;
-                    font-size: 16px;
-                    font-weight: 600;
-                }
-                Text {
-                    text: "End-to-end encrypted messenger. MIT licence.";
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
-                AboutSlint { }
-            }
-        }
     }
 }
 

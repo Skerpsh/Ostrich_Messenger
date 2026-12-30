@@ -139,7 +139,7 @@ it until it can use it too).
 | Desktop app: sign-in | log in, register (the OstrichID shown once), the session in the system keyring, log out; QR login not yet |
 | Desktop app: text chats | chats list with previews, unread counts and presence, new chat by @username, history with older pages, send, edit, delete, copy, read marks, typing sent, live updates over the websocket |
 | Desktop app: tray, notifications, theme | tray icon with unread count (closing hides to it), a notification with the sender only, light and dark |
-| Desktop app: app lock | unlock screen and Lock work with a PIN set by the app; setting the PIN in this app comes with Settings |
+| Desktop app: settings | privacy (online, read receipts), app lock: PIN on, change, off, lock in the background (window hidden or minimized), wipe PIN, wipe after 10 wrong PINs, "Head in the sand" with safe chats and the silent alert (sent once each time the duress PIN opens the app; then Settings shows a plain app lock), log out, log out on all devices, About |
 | Desktop app: groups | read and write with the group's keys, new keys when someone leaves, the server's notes about the group checked against the signed members, make a group, add, remove, roles, rename, new key, leave; checked by hand with the current app both ways |
 | Desktop app: safety codes | the code of a direct chat; a contact's changed key stops writing until the codes are compared |
 | Desktop app: files, replies, reactions | not yet: files show as a line of text |

@@ -41,6 +41,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let controller = app::Controller::new(&window, tray.as_ref(), runtime.handle().clone());
     controller.start();
+    let _timers = controller.start_timers();
     if std::env::var_os("OSTRICH_STARTUP_TIMING").is_some() {
         eprintln!("window ready after {:?}", started.elapsed());
     }
