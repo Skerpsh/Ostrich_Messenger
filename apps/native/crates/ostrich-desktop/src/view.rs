@@ -11,7 +11,8 @@ use ostrich_core::payload::{self, CallOutcome};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::{ChatItem, FileItem, MessageItem};
+use crate::{ChatItem, FileItem, MessageItem, ReactionItem};
+use ostrich_core::api::{REACTIONS, Reaction};
 use ostrich_core::payload::{Attachment, Payload};
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
@@ -84,11 +85,7 @@ fn describe(p: &Payload, own: bool) -> (String, String) {
     if p.sealed.is_some() {
         files = "✉ A sealed letter".into();
     }
-    let mut text = p.text.clone();
-    if !p.forwarded_from.is_empty() {
-        text = format!("Forwarded from @{}\n{text}", p.forwarded_from);
-    }
-    (text, files)
+    (p.text.clone(), files)
 }
 
 pub fn preview(me: &Me, chat: &Chat) -> String {
@@ -165,6 +162,7 @@ pub fn message_item(
     let own = m.sender_id == me.id;
     let system = m.kind == "system";
     let mut rows = Vec::new();
+    let mut forwarded = String::new();
     let (text, files_line, warning) = if system {
         let mut text = groups_api::system_text(&m.sender_id, &m.sender_username, &m.content, me.id);
         let unsigned = me.signed.get(&chat.id).is_some_and(|g| g.system_unsigned(&m.content));
@@ -186,6 +184,9 @@ pub fn message_item(
                 let p = payload::decode_payload(&plain);
                 let (text, files_line) = describe(&p, own);
                 rows = file_items(&p.attachments, files, to_load);
+                if !p.forwarded_from.is_empty() {
+                    forwarded = format!("Forwarded from @{}", p.forwarded_from);
+                }
                 let legacy = if crypto::is_legacy_message(&m.content) {
                     "Older encryption: the server could have moved this message"
                 } else {
@@ -206,6 +207,19 @@ pub fn message_item(
         None => String::new(),
     };
     let editable = own && m.kind != "system" && (status == "sent" || status == "read");
+    let (quote_sender, quote_text) = match &m.reply_to {
+        Some(r) => (
+            if r.sender_id == me.id {
+                "You".to_owned()
+            } else if r.sender_username.is_empty() {
+                chat.username.clone()
+            } else {
+                r.sender_username.clone()
+            },
+            quote_text(me, chat, &r.id, &r.sender_id, &r.content),
+        ),
+        None => (String::new(), String::new()),
+    };
     MessageItem {
         id: m.id.clone().into(),
         mine: own,
@@ -221,6 +235,10 @@ pub fn message_item(
         warning: warning.into(),
         files: files_line.into(),
         attachments: ModelRc::new(VecModel::from(rows)),
+        forwarded: forwarded.into(),
+        quote_sender: quote_sender.into(),
+        quote_text: quote_text.into(),
+        reactions: ModelRc::new(VecModel::from(reaction_items(&m.reactions, me.id))),
         editable,
         system,
     }
@@ -336,6 +354,52 @@ fn file_items(list: &[Attachment], files: &Files, to_load: &mut Vec<Attachment>)
                 }
             }
             item
+        })
+        .collect()
+}
+
+/// A message as a reply quotes it: its first line, or what it carries.
+pub fn quote_text(me: &Me, chat: &Chat, id: &str, sender_id: &str, content: &str) -> String {
+    if content.is_empty() {
+        return "Deleted message".into();
+    }
+    match decrypt(me, chat, id, sender_id, content) {
+        Decrypted::Ok(plain) => {
+            let p = payload::decode_payload(&plain);
+            let (text, line) = describe(&p, sender_id == me.id);
+            let shown = if !p.text.trim().is_empty() {
+                p.text
+            } else if !p.attachments.is_empty() {
+                attachments_label(&p.attachments)
+            } else if !line.is_empty() {
+                line
+            } else {
+                text
+            };
+            shown.lines().next().unwrap_or_default().to_owned()
+        }
+        Decrypted::Plain(text) => text.lines().next().unwrap_or_default().to_owned(),
+        Decrypted::Failed => crypto::UNREADABLE.to_owned(),
+    }
+}
+
+/// Reactions by emoji: the apps' eight first, in their order, then the rest.
+pub fn reaction_items(list: &[Reaction], own_id: &str) -> Vec<ReactionItem> {
+    let mut order: Vec<&str> = REACTIONS.iter().copied().filter(|e| list.iter().any(|r| r.emoji == *e)).collect();
+    for r in list {
+        if !order.contains(&r.emoji.as_str()) {
+            order.push(&r.emoji);
+        }
+    }
+    order
+        .into_iter()
+        .map(|emoji| {
+            let of: Vec<&Reaction> = list.iter().filter(|r| r.emoji == emoji).collect();
+            ReactionItem {
+                emoji: emoji.into(),
+                count: of.len() as i32,
+                mine: of.iter().any(|r| r.user_id == own_id),
+            }
         })
         .collect()
 }

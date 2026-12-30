@@ -210,7 +210,7 @@ impl Controller {
     }
 
     /// Encrypts and uploads the chosen files, then sends them with the text.
-    pub(super) fn send_files(&self, acc: Arc<Account>, chat: Chat, text: String) {
+    pub(super) fn send_files(&self, acc: Arc<Account>, chat: Chat, text: String, reply_to: Option<String>) {
         let picked = {
             let mut s = self.state.lock().unwrap();
             s.uploading = true;
@@ -267,6 +267,7 @@ impl Controller {
                     attachments,
                     ..Default::default()
                 },
+                reply_to,
             );
         });
     }

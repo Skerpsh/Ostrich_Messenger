@@ -1,0 +1,200 @@
+//! Replying to, reacting to and forwarding messages.
+
+use ostrich_core::api::{Chat, Reaction};
+use ostrich_core::payload::Payload;
+use slint::{ComponentHandle, ModelRc, VecModel};
+
+use super::{Controller, error_text};
+use crate::view;
+use crate::{AppWindow, ChatChoice, Groups, Talk};
+
+impl Controller {
+    pub(super) fn wire_talk(&self, w: &AppWindow) {
+        let t = w.global::<Talk>();
+        let c = self.clone();
+        t.on_cancel_reply(move || c.cancel_reply());
+        let c = self.clone();
+        t.on_forward_to(move |id| c.forward_to(id.to_string()));
+    }
+
+    pub(super) fn reply_to(&self, id: &str) {
+        let shown = {
+            let mut s = self.state.lock().unwrap();
+            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+            let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
+            let who = if m.sender_id == me.id {
+                "yourself".to_owned()
+            } else if m.sender_username.is_empty() {
+                format!("@{}", chat.username)
+            } else {
+                format!("@{}", m.sender_username)
+            };
+            let shown = format!("{who}: {}", view::quote_text(&me, chat, &m.id, &m.sender_id, &m.content));
+            s.replying = Some(id.to_owned());
+            shown
+        };
+        self.ui(move |w| w.global::<Talk>().set_replying(shown.into()));
+    }
+
+    pub(super) fn cancel_reply(&self) {
+        self.state.lock().unwrap().replying = None;
+        self.ui(|w| w.global::<Talk>().set_replying("".into()));
+    }
+
+    /// Tapping one's own reaction takes it back; another emoji replaces it.
+    pub(super) fn react(&self, id: &str, emoji: &str) {
+        let Some(acc) = self.client() else { return };
+        let (chat_id, before, next) = {
+            let mut s = self.state.lock().unwrap();
+            let Some(chat_id) = s.open.clone() else { return };
+            let Some(m) = s.messages.iter_mut().find(|m| m.id == id) else {
+                return;
+            };
+            let before = m.reactions.clone();
+            let mine = before.iter().find(|r| r.user_id == acc.user_id).map(|r| r.emoji.clone());
+            let next = (mine.as_deref() != Some(emoji)).then(|| emoji.to_owned());
+            m.reactions.retain(|r| r.user_id != acc.user_id);
+            if let Some(e) = &next {
+                m.reactions.push(Reaction {
+                    emoji: e.clone(),
+                    user_id: acc.user_id.clone(),
+                });
+            }
+            (chat_id, before, next)
+        };
+        self.render_messages(false);
+        let c = self.clone();
+        let id = id.to_owned();
+        self.rt.spawn(async move {
+            let result = acc.client.set_reaction(&chat_id, &id, next.as_deref()).await;
+            let reactions = match result {
+                Ok(r) => r,
+                Err(e) => {
+                    let t = error_text(&e);
+                    c.ui(move |w| w.set_status(t.into()));
+                    before
+                }
+            };
+            c.set_reactions(&chat_id, &id, reactions);
+        });
+    }
+
+    /// The reactions of a message as the server has them now.
+    pub(super) fn set_reactions(&self, chat_id: &str, id: &str, reactions: Vec<Reaction>) {
+        {
+            let mut s = self.state.lock().unwrap();
+            if s.open.as_deref() != Some(chat_id) {
+                return;
+            }
+            let Some(m) = s.messages.iter_mut().find(|m| m.id == id) else {
+                return;
+            };
+            m.reactions = reactions;
+        }
+        self.render_messages(false);
+    }
+
+    /// Asks where to forward a message.
+    pub(super) fn choose_forward(&self, id: &str) {
+        // Opened with the duress PIN, only the safe chats are offered.
+        let filter = self.shown_filter();
+        let targets = {
+            let mut s = self.state.lock().unwrap();
+            s.forwarding = Some(id.to_owned());
+            let Some(me) = s.me() else { return };
+            let targets: Vec<(String, String)> = s
+                .chats
+                .iter()
+                .filter(|c| c.kind != "room" && c.kind != "anon")
+                .filter(|c| filter.as_ref().is_none_or(|f| f.shows(&c.id)))
+                .map(|c| (c.id.clone(), view::chat_title(&me, c)))
+                .collect();
+            targets
+        };
+        self.ui(move |w| {
+            let rows: Vec<ChatChoice> = targets
+                .into_iter()
+                .map(|(id, title)| ChatChoice {
+                    id: id.into(),
+                    title: title.into(),
+                    picked: false,
+                })
+                .collect();
+            w.global::<Talk>().set_targets(ModelRc::new(VecModel::from(rows)));
+            w.global::<Groups>().set_overlay("forward".into());
+        });
+    }
+
+    /// Sends the message again to another chat: its text and files (copied
+    /// on the server, same keys), saying whom it comes from.
+    fn forward_to(&self, target_id: String) {
+        self.ui(|w| w.global::<Groups>().set_overlay("".into()));
+        let Some(acc) = self.client() else { return };
+        let Some(username) = self.window.upgrade().map(|w| w.get_username().to_string()) else {
+            return;
+        };
+        let (payload, from, target): (Payload, String, Chat) = {
+            let mut s = self.state.lock().unwrap();
+            let Some(id) = s.forwarding.take() else { return };
+            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+            let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
+            let Some(p) = view::payload_of(&me, chat, m) else { return };
+            let Some(target) = s.chats.iter().find(|c| c.id == target_id).cloned() else {
+                return;
+            };
+            let from = if !p.forwarded_from.is_empty() {
+                p.forwarded_from.clone()
+            } else if m.sender_id == me.id {
+                username
+            } else if chat.kind == "direct" {
+                chat.username.clone()
+            } else {
+                m.sender_username.clone()
+            };
+            (p, from, target)
+        };
+        if payload.sealed.is_some() {
+            return self.ui(|w| w.set_status("A sealed letter can be forwarded once it opens".into()));
+        }
+        let c = self.clone();
+        self.rt.spawn(async move {
+            let mut attachments = Vec::with_capacity(payload.attachments.len());
+            for a in &payload.attachments {
+                match acc.client.copy_attachment(&a.id).await {
+                    Ok(id) => attachments.push(ostrich_core::payload::Attachment { id, ..a.clone() }),
+                    Err(e) => {
+                        let t = format!("Failed to forward the files: {}", error_text(&e));
+                        return c.ui(move |w| w.set_status(t.into()));
+                    }
+                }
+            }
+            // The preview's picture too; without it if that fails.
+            let mut link = payload.link.clone();
+            if let Some(l) = &mut link
+                && let Some(image) = l.image.take()
+                && let Ok(id) = acc.client.copy_attachment(&image.id).await
+            {
+                l.image = Some(ostrich_core::payload::Attachment { id, ..image });
+            }
+            let title = target.username.clone();
+            c.send_payload(
+                acc,
+                target,
+                Payload {
+                    text: payload.text,
+                    forwarded_from: from,
+                    attachments,
+                    link,
+                    ..Default::default()
+                },
+                None,
+            );
+            let line = if title.is_empty() {
+                "Forwarded".to_owned()
+            } else {
+                format!("Forwarded to @{title}")
+            };
+            c.ui(move |w| w.set_status(line.into()));
+        });
+    }
+}

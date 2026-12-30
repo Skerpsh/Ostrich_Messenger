@@ -187,6 +187,9 @@ pub(crate) fn null_default<'de, D: serde::Deserializer<'de>, T: Default + Deseri
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+/// The reactions the apps offer, in their order.
+pub const REACTIONS: [&str; 8] = ["👍", "❤️", "😂", "😮", "😢", "🔥", "🙏", "👎"];
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: String,
@@ -474,6 +477,19 @@ impl Client {
     pub async fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
         let path = format!("/api/chats/{}/messages/{}", path_escape(chat_id), path_escape(message_id));
         self.request::<Value>(Method::DELETE, &path, None).await.map(drop)
+    }
+
+    /// Sets this account's reaction to a message (None removes it): the
+    /// message's reactions after the change.
+    pub async fn set_reaction(&self, chat_id: &str, message_id: &str, emoji: Option<&str>) -> Result<Vec<Reaction>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default, deserialize_with = "null_default")]
+            reactions: Vec<Reaction>,
+        }
+        let path = format!("/api/chats/{}/messages/{}/reaction", path_escape(chat_id), path_escape(message_id));
+        let r: R = self.request(Method::PUT, &path, Some(&json!({ "emoji": emoji }))).await?;
+        Ok(r.reactions)
     }
 
     /// Marks the chat read up to and including the message.

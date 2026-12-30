@@ -4,6 +4,7 @@
 mod files;
 mod groups;
 mod settings;
+mod talk;
 mod voice;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -83,6 +84,9 @@ struct State {
     file_order: std::collections::VecDeque<String>,
     /// A voice message being recorded.
     recorder: Option<crate::voice::Recorder>,
+    /// The message the next one answers, and the one being forwarded.
+    replying: Option<String>,
+    forwarding: Option<String>,
 }
 
 impl State {
@@ -230,6 +234,7 @@ impl Controller {
         self.wire_settings(w);
         self.wire_files(w);
         self.wire_voice(w);
+        self.wire_talk(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -630,6 +635,7 @@ impl Controller {
         };
         self.forget_picked();
         self.stop_audio();
+        self.cancel_reply();
         if let Some(tx) = &self.state.lock().unwrap().realtime {
             if let Some(p) = previous.filter(|p| *p != id) {
                 let _ = tx.send(Command::Leave(p));
@@ -969,8 +975,10 @@ impl Controller {
         }
 
         w.set_draft("".into());
+        let reply_to = self.state.lock().unwrap().replying.take();
+        w.global::<crate::Talk>().set_replying("".into());
         if has_files {
-            return self.send_files(acc, chat, text);
+            return self.send_files(acc, chat, text, reply_to);
         }
         self.send_payload(
             acc,
@@ -979,12 +987,13 @@ impl Controller {
                 text,
                 ..Default::default()
             },
+            reply_to,
         );
     }
 
     /// Encrypts a new message for the open chat and sends it, showing it as
     /// sending until the server has it.
-    fn send_payload(&self, acc: Arc<Account>, chat: Chat, payload: Payload) {
+    fn send_payload(&self, acc: Arc<Account>, chat: Chat, payload: Payload, reply_to: Option<String>) {
         let id = crypto::new_message_id();
         let plain = payload::encode_payload(&payload);
         let attachments: Vec<String> = payload.attachments.iter().map(|a| a.id.clone()).collect();
@@ -996,16 +1005,36 @@ impl Controller {
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default();
-        let message = Message {
-            id: id.clone(),
-            chat_id: chat.id.clone(),
-            sender_id: acc.user_id.clone(),
-            content: content.clone(),
-            created_at: now,
-            ..Default::default()
+        let open = {
+            let mut s = self.state.lock().unwrap();
+            // Shown at once in its chat, with the quote, until the server has it.
+            let quoted = reply_to
+                .as_ref()
+                .and_then(|r| s.messages.iter().find(|m| &m.id == r))
+                .map(|m| api::ReplyPreview {
+                    id: m.id.clone(),
+                    sender_id: m.sender_id.clone(),
+                    sender_username: m.sender_username.clone(),
+                    content: m.content.clone(),
+                });
+            let message = Message {
+                id: id.clone(),
+                chat_id: chat.id.clone(),
+                sender_id: acc.user_id.clone(),
+                content: content.clone(),
+                created_at: now,
+                reply_to: quoted,
+                ..Default::default()
+            };
+            let open = s.open.as_deref() == Some(chat.id.as_str());
+            if open {
+                s.pending.push(Pending { message, failed: false });
+            }
+            open
         };
-        self.state.lock().unwrap().pending.push(Pending { message, failed: false });
-        self.render_messages(true);
+        if open {
+            self.render_messages(true);
+        }
 
         let c = self.clone();
         self.rt.spawn(async move {
@@ -1013,6 +1042,7 @@ impl Controller {
                 id: id.clone(),
                 content,
                 attachments: attachments.clone(),
+                reply_to: reply_to.clone(),
                 ..Default::default()
             };
             let mut result = acc.client.send_message(&chat.id, &new(content)).await;
@@ -1121,7 +1151,13 @@ impl Controller {
                     self.copy(text);
                 }
             }
-            _ => {}
+            "Reply" => self.reply_to(&id),
+            "Forward" => self.choose_forward(&id),
+            other => {
+                if let Some(emoji) = other.strip_prefix("React:") {
+                    self.react(&id, emoji);
+                }
+            }
         }
     }
 
@@ -1295,6 +1331,11 @@ impl Controller {
                 self.render_chats();
                 self.render_header();
             }
+            Event::Reactions {
+                chat_id,
+                message_id,
+                reactions,
+            } => self.set_reactions(&chat_id, &message_id, reactions),
             Event::ChatsChanged | Event::ChatDeleted { .. } => self.reload_chats().await,
             _ => {}
         }
