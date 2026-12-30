@@ -136,9 +136,35 @@ it until it can use it too).
 | Core: HTTP API and websocket | sign-in, chats, messages, files, settings, signing key; tested against the server |
 | Core: offline cache and outbox | not yet |
 | Calls | engine checked (audio, Linux); not wired to the app |
-| Desktop app UI | not started |
+| Desktop app: sign-in | log in, register (the OstrichID shown once), the session in the system keyring, log out; QR login not yet |
+| Desktop app: text chats | chats list with previews, unread counts and presence, new chat by @username, history with older pages, send, edit, delete, copy, read marks, typing sent, live updates over the websocket |
+| Desktop app: tray, notifications, theme | tray icon with unread count (closing hides to it), a notification with the sender only, light and dark |
+| Desktop app: app lock | unlock screen and Lock work with a PIN set by the app; setting the PIN in this app comes with Settings |
+| Desktop app: groups, files, replies, reactions | not yet: group messages show as not readable, files as a line of text |
 | CLI in Rust | not started |
-| Start time and memory against Electron | to be measured once the desktop app opens a chat |
+
+Checked by hand against the local server: an account made in the current
+app logs in to the new one, its chats open, and messages sent from either
+are read by the other (Cyrillic and emoji included).
+
+## Start time and memory
+
+Measured on Linux in a virtual X server with no GPU, signed in with one chat,
+10 seconds after start, three runs each. "Window" is the time from launch
+until the window is on screen; PSS counts memory shared between processes
+once.
+
+| | Window | Processes | Memory (PSS) | Memory (RSS summed) | On disk |
+|---|---|---|---|---|---|
+| Electron app (Electron 44, the web build) | 450 to 490 ms | 7 | 356 MB | 662 MB | 289 MB |
+| Rust app, software renderer (default) | 55 to 60 ms | 1 | 40 MB | 44 MB | 33 MB |
+| Rust app, OpenGL renderer | about 710 ms | 1 | 168 MB | 174 MB | 33 MB |
+
+The OpenGL figures here come from Mesa's software OpenGL, as there is no
+GPU; on a real GPU they will differ, and so may Electron's. The app uses
+Slint's software renderer unless `SLINT_BACKEND` says otherwise
+(`winit-femtovg` for OpenGL). Not measured yet: Windows, and scrolling a long
+chat.
 
 Only Linux was run locally; Windows is built and tested by CI
 (`.github/workflows/native.yml`), not run on a real machine.

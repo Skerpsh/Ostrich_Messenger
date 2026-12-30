@@ -1,0 +1,764 @@
+// Ostrich for Windows and Linux: the window's screens. The logic is in
+// src/ (Rust); this file only lays out what it is given and reports what the
+// user does through callbacks.
+
+import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint } from "std-widgets.slint";
+export { Palette }
+
+// The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
+export global Theme {
+    in-out property <bool> dark: true;
+    out property <color> bg: dark ? #0f0f10 : #f4f4f5;
+    out property <color> surface: dark ? #151517 : #ffffff;
+    out property <color> panel: dark ? #1c1c1f : #ffffff;
+    out property <color> panel-alt: dark ? #26262a : #ececee;
+    out property <color> hover: dark ? #202024 : #f0f0f2;
+    out property <color> text: dark ? #f5f5f5 : #111113;
+    out property <color> text-soft: dark ? #cfcfd4 : #3a3a3f;
+    out property <color> muted: dark ? #8e8e93 : #6e6e73;
+    out property <color> accent: dark ? #ff8a3d : #b84e08;
+    out property <color> on-accent: dark ? #1a0e04 : #ffffff;
+    out property <color> accent-soft: dark ? #ff8a3d24 : #b84e081f;
+    out property <color> danger: dark ? #ff6b6b : #c62828;
+    out property <color> online: #4cd964;
+}
+
+export struct ChatItem {
+    id: string,
+    title: string,
+    preview: string,
+    time: string,
+    unread: int,
+    online: bool,
+    group: bool,
+}
+
+export struct MessageItem {
+    id: string,
+    mine: bool,
+    sender: string,
+    text: string,
+    time: string,
+    edited: bool,
+    // "sending", "sent", "read", "failed" (own messages), "" otherwise.
+    status: string,
+    // Not encrypted, or could not be decrypted.
+    warning: string,
+    files: string,
+    // Own, sent message that can be edited and deleted.
+    editable: bool,
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> text;
+    callback accepted();
+    spacing: 4px;
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-size: 12px;
+    }
+    edit := LineEdit {
+        placeholder-text: root.placeholder;
+        input-type: root.input-type;
+        text <=> root.text;
+        accessible-label: root.label;
+        accepted => { root.accepted(); }
+    }
+}
+
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 40px;
+    border-radius: 8px;
+    background: !enabled ? Theme.panel-alt : touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if (enabled) { root.clicked(); } }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+    Text {
+        text: root.text;
+        color: enabled ? Theme.on-accent : Theme.muted;
+        font-weight: 600;
+    }
+}
+
+component LinkButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 28px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.text;
+        color: touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+    }
+}
+
+// Log in, or create an account.
+component LoginScreen inherits Rectangle {
+    in property <bool> busy;
+    in property <string> error;
+    in-out property <bool> registering;
+    in-out property <string> username;
+    in-out property <string> password;
+    in-out property <string> ostrich-id;
+    callback login();
+    callback register();
+    background: Theme.bg;
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 380px;
+                background: Theme.surface;
+                border-radius: 14px;
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 14px;
+                    Text {
+                        text: "Ostrich";
+                        font-size: 26px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: registering ? "Create an account" : "Log in";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                    Field {
+                        label: "Username";
+                        text <=> root.username;
+                    }
+                    Field {
+                        label: "Password";
+                        input-type: InputType.password;
+                        text <=> root.password;
+                        accepted => { if (registering) { root.register(); } }
+                    }
+                    if !registering: Field {
+                        label: "OstrichID";
+                        placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX";
+                        input-type: InputType.password;
+                        text <=> root.ostrich-id;
+                        accepted => { root.login(); }
+                    }
+                    if error != "": Text {
+                        text: root.error;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                    PrimaryButton {
+                        text: busy ? "…" : registering ? "Create account" : "Log in";
+                        enabled: !busy;
+                        clicked => { registering ? root.register() : root.login(); }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: registering ? "I have an account" : "Create an account";
+                            clicked => { root.registering = !root.registering; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The OstrichID of a new account, shown once.
+component NewIdScreen inherits Rectangle {
+    in property <string> ostrich-id;
+    callback saved();
+    callback copy();
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 440px;
+                background: Theme.surface;
+                border-radius: 14px;
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 16px;
+                    Text {
+                        text: "Your OstrichID";
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "It is your account's key and is shown only now. Write it down and keep it safe: without it you cannot log in on another device, and nobody can recover it for you.";
+                        wrap: word-wrap;
+                        color: Theme.text-soft;
+                    }
+                    Rectangle {
+                        background: Theme.panel-alt;
+                        border-radius: 8px;
+                        height: 56px;
+                        Text {
+                            text: root.ostrich-id;
+                            font-size: 20px;
+                            font-family: "monospace";
+                            color: Theme.text;
+                            accessible-label: "OstrichID " + root.ostrich-id;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Button {
+                            text: "Copy";
+                            clicked => { root.copy(); }
+                        }
+                        PrimaryButton {
+                            text: "I saved it";
+                            clicked => { root.saved(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The app lock's PIN.
+component LockScreen inherits Rectangle {
+    in property <string> error;
+    in-out property <string> pin;
+    callback submit();
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        Text {
+            text: "Enter your PIN";
+            font-size: 20px;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            LineEdit {
+                width: 160px;
+                input-type: InputType.password;
+                horizontal-alignment: center;
+                text <=> root.pin;
+                accessible-label: "PIN";
+                accepted => { root.submit(); }
+                edited => { if (self.text.character-count >= 4) { root.submit(); } }
+            }
+        }
+        if error != "": Text {
+            text: root.error;
+            color: Theme.danger;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component ChatRow inherits Rectangle {
+    in property <ChatItem> chat;
+    in property <bool> selected;
+    callback clicked();
+    height: 64px;
+    background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: chat.title + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + chat.preview;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 20px;
+            background: Theme.panel-alt;
+            Text {
+                text: chat.group ? "#" : chat.title.character-count > 0 ? "@" : "?";
+                color: Theme.text-soft;
+                font-size: 16px;
+            }
+            if chat.online: Rectangle {
+                x: parent.width - 12px;
+                y: parent.height - 12px;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.online;
+                border-width: 2px;
+                border-color: Theme.surface;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                Text {
+                    text: chat.title;
+                    color: Theme.text;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: chat.time;
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: chat.preview;
+                    color: Theme.muted;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if chat.unread > 0: Rectangle {
+                    min-width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: chat.unread;
+                            color: Theme.on-accent;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Bubble inherits HorizontalLayout {
+    in property <MessageItem> message;
+    in property <length> bubble-max;
+    callback action(string, string);
+    alignment: message.mine ? end : start;
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    Rectangle {
+        max-width: root.bubble-max;
+        background: message.mine ? Theme.accent-soft : Theme.panel;
+        border-radius: 12px;
+        accessible-role: text;
+        accessible-label: (message.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
+        ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: "Copy";
+                    activated => { root.action("Copy", message.id); }
+                }
+                if message.editable: MenuItem {
+                    title: "Edit";
+                    activated => { root.action("Edit", message.id); }
+                }
+                if message.editable: MenuItem {
+                    title: "Delete";
+                    activated => { root.action("Delete", message.id); }
+                }
+            }
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+            if message.sender != "" && !message.mine: Text {
+                text: message.sender;
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            if message.warning != "": Text {
+                text: message.warning;
+                color: Theme.danger;
+                font-size: 12px;
+            }
+            if message.files != "": Text {
+                text: message.files;
+                color: Theme.text-soft;
+                font-size: 13px;
+            }
+            if message.text != "": Text {
+                text: message.text;
+                color: Theme.text;
+                wrap: word-wrap;
+                font-size: 14px;
+            }
+            Text {
+                text: (message.edited ? "edited · " : "") + message.time
+                    + (message.status == "read" ? " ✓✓" : message.status == "sent" ? " ✓" : message.status == "sending" ? " …" : message.status == "failed" ? " ⚠" : "");
+                color: message.status == "failed" ? Theme.danger : Theme.muted;
+                font-size: 11px;
+                horizontal-alignment: right;
+            }
+        }
+    }
+}
+
+component ChatScreen inherits Rectangle {
+    in property <[ChatItem]> chats;
+    in property <[MessageItem]> messages;
+    in property <string> selected-chat;
+    in property <string> chat-title;
+    in property <string> chat-subtitle;
+    in property <string> username;
+    in property <string> status;
+    in property <bool> has-more;
+    in property <string> editing;
+    in-out property <string> draft;
+    in-out property <string> search;
+    callback open-chat(string);
+    callback send();
+    callback new-chat(string);
+    callback load-older();
+    callback message-action(string, string);
+    callback cancel-edit();
+    callback typed();
+    callback toggle-theme();
+    callback logout();
+    callback about();
+    callback lock();
+    background: Theme.bg;
+
+    // Scroll to the newest message when they change.
+    public function scroll-to-end() {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+
+    HorizontalLayout {
+        // The chats.
+        Rectangle {
+            width: 320px;
+            background: Theme.surface;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    height: 56px;
+                    Text {
+                        text: "@" + root.username;
+                        color: Theme.text;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    LinkButton {
+                        text: Theme.dark ? "Light" : "Dark";
+                        clicked => { root.toggle-theme(); }
+                    }
+                    LinkButton {
+                        text: "Lock";
+                        clicked => { root.lock(); }
+                    }
+                    LinkButton {
+                        text: "Log out";
+                        clicked => { root.logout(); }
+                    }
+                    LinkButton {
+                        text: "About";
+                        clicked => { root.about(); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: 8px;
+                    LineEdit {
+                        placeholder-text: "New chat: @username";
+                        text <=> root.search;
+                        accessible-label: "Start a chat with a username";
+                        accepted => { root.new-chat(self.text); }
+                    }
+                }
+                if root.status != "": Text {
+                    text: root.status;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                ListView {
+                    for chat in root.chats: ChatRow {
+                        chat: chat;
+                        selected: chat.id == root.selected-chat;
+                        clicked => { root.open-chat(chat.id); }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.panel-alt; }
+        // The open chat.
+        Rectangle {
+        horizontal-stretch: 1;
+        if root.selected-chat == "": Text {
+            text: "Choose a chat";
+            color: Theme.muted;
+        }
+        VerticalLayout {
+            visible: root.selected-chat != "";
+            Rectangle {
+                height: 56px;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: root.chat-title;
+                            color: Theme.text;
+                            font-weight: 700;
+                            font-size: 15px;
+                        }
+                        if root.chat-subtitle != "": Text {
+                            text: root.chat-subtitle;
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+                    }
+                }
+            }
+            if root.has-more: HorizontalLayout {
+                alignment: center;
+                padding: 4px;
+                LinkButton {
+                    text: "Older messages";
+                    clicked => { root.load-older(); }
+                }
+            }
+            list := ListView {
+                vertical-stretch: 1;
+                for message in root.messages: Bubble {
+                    message: message;
+                    bubble-max: list.visible-width * 0.72;
+                    action(item, id) => { root.message-action(item, id); }
+                }
+            }
+            Rectangle {
+                background: Theme.surface;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    if root.editing != "": HorizontalLayout {
+                        Text {
+                            text: "Editing a message";
+                            color: Theme.accent;
+                            font-size: 12px;
+                            horizontal-stretch: 1;
+                        }
+                        LinkButton {
+                            text: "Cancel";
+                            clicked => { root.cancel-edit(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        composer := TextEdit {
+                            height: 64px;
+                            wrap: word-wrap;
+                            text <=> root.draft;
+                            accessible-label: "Message";
+                            edited => { root.typed(); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Return && !event.modifiers.shift && !event.modifiers.alt) {
+                                    root.send();
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                        PrimaryButton {
+                            width: 88px;
+                            y: (parent.height - self.height) / 2;
+                            text: root.editing != "" ? "Save" : "Send";
+                            enabled: root.draft != "";
+                            clicked => { root.send(); }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <string> version;
+    title: "Ostrich";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    // "login", "new-id", "lock", "chats".
+    in property <string> screen: "login";
+    in property <bool> busy;
+    in property <string> error;
+    in property <string> new-ostrich-id;
+    in property <[ChatItem]> chats;
+    in property <[MessageItem]> messages;
+    in property <string> selected-chat;
+    in property <string> chat-title;
+    in property <string> chat-subtitle;
+    in property <string> username;
+    in property <string> status;
+    in property <bool> has-more;
+    in property <string> editing;
+    in property <int> unread-total;
+    in-out property <bool> registering;
+    in-out property <string> login-username;
+    in-out property <string> login-password;
+    in-out property <string> login-ostrich-id;
+    in-out property <string> pin;
+    in-out property <string> draft;
+    in-out property <string> search;
+
+    callback login();
+    callback register();
+    callback id-saved();
+    callback copy-id();
+    callback unlock();
+    callback open-chat(string);
+    callback send();
+    callback new-chat(string);
+    callback load-older();
+    callback message-action(string, string);
+    callback cancel-edit();
+    callback typed();
+    callback toggle-theme();
+    callback logout();
+    callback lock();
+    public function scroll-to-end() {
+        if (root.screen == "chats") {
+            chats-screen.scroll-to-end();
+        }
+    }
+
+    if screen == "login": LoginScreen {
+        busy: root.busy;
+        error: root.error;
+        registering <=> root.registering;
+        username <=> root.login-username;
+        password <=> root.login-password;
+        ostrich-id <=> root.login-ostrich-id;
+        login => { root.login(); }
+        register => { root.register(); }
+    }
+    if screen == "new-id": NewIdScreen {
+        ostrich-id: root.new-ostrich-id;
+        saved => { root.id-saved(); }
+        copy => { root.copy-id(); }
+    }
+    if screen == "lock": LockScreen {
+        error: root.error;
+        pin <=> root.pin;
+        submit => { root.unlock(); }
+    }
+    chats-screen := ChatScreen {
+        visible: root.screen == "chats";
+        chats: root.chats;
+        messages: root.messages;
+        selected-chat: root.selected-chat;
+        chat-title: root.chat-title;
+        chat-subtitle: root.chat-subtitle;
+        username: root.username;
+        status: root.status;
+        has-more: root.has-more;
+        editing: root.editing;
+        draft <=> root.draft;
+        search <=> root.search;
+        open-chat(id) => { root.open-chat(id); }
+        send => { root.send(); }
+        new-chat(name) => { root.new-chat(name); }
+        load-older => { root.load-older(); }
+        message-action(item, id) => { root.message-action(item, id); }
+        cancel-edit => { root.cancel-edit(); }
+        typed => { root.typed(); }
+        toggle-theme => { root.toggle-theme(); }
+        logout => { root.logout(); }
+        lock => { root.lock(); }
+        about => { about.show(); }
+    }
+
+    about := PopupWindow {
+        x: (root.width - 360px) / 2;
+        y: (root.height - 300px) / 2;
+        width: 360px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.panel-alt;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                Text {
+                    text: "Ostrich " + root.version;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "End-to-end encrypted messenger. MIT licence.";
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                AboutSlint { }
+            }
+        }
+    }
+}
+
+// The icon in the tray: the window hides there when closed, so messages keep
+// coming; Quit quits.
+export component AppTray inherits SystemTrayIcon {
+    in property <int> unread;
+    callback show-window();
+    callback quit();
+    icon: @image-url("../assets/icon.png");
+    title: "Ostrich";
+    tooltip: unread > 0 ? "Ostrich: " + unread + " unread" : "Ostrich";
+    clicked => { root.show-window(); }
+    Menu {
+        MenuItem {
+            title: "Show Ostrich";
+            activated => { root.show-window(); }
+        }
+        MenuItem {
+            title: "Quit";
+            activated => { root.quit(); }
+        }
+    }
+}
