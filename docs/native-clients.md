@@ -73,10 +73,14 @@ Slint under its royalty-free licence, with a "Made with Slint" note in
 About. The repository stays MIT. It can still change to GPLv3, or another
 toolkit, before anything is released.
 
-Other crates on the desktop side: `tray-icon` only if Slint's tray falls
-short, `notify-rust` (notifications on both systems), `keyring` (Windows
-Credential Manager, Secret Service), `cpal` and `opus` (voice messages),
-`nokhwa` (camera frames for video calls).
+Other crates on the desktop side: `notify-rust` (notifications on both
+systems), `keyring` (Windows Credential Manager, Secret Service), `rfd` (the
+system's file dialogs; the desktop portal on Linux), `image` (photos),
+`rodio` with `cpal` and Symphonia (sound in and out, AAC in MP4), `rusty_aac`
+(AAC-LC encoder, Apache-2.0) and `opus-decoder` (Opus from browsers), all
+pure Rust; `nokhwa` later for camera frames in video calls. Symphonia is
+MPL-2.0, which asks only that changes to its own files stay open; the rest
+are MIT or Apache-2.0.
 
 ## Calls
 
@@ -143,7 +147,7 @@ it until it can use it too).
 | Desktop app: groups | read and write with the group's keys, new keys when someone leaves, the server's notes about the group checked against the signed members, make a group, add, remove, roles, rename, new key, leave; checked by hand with the current app both ways |
 | Desktop app: safety codes | the code of a direct chat; a contact's changed key stops writing until the codes are compared |
 | Desktop app: files and photos | choose files (up to 10, 25 MB each) with the system's file dialog (on Linux through the desktop portal), encrypt and upload with the hash the message carries, photos shown in the chat and large, files saved where asked; downloads checked against the hash and fetched through short-lived links where the server gives them, with the session otherwise; checked by hand with the current app both ways |
-| Desktop app: voice messages | not yet: shown as a file that can be saved |
+| Desktop app: voice messages | record from the microphone into AAC in MP4 (64 kbit/s mono, the format the phones send and every app plays), with the waveform and length the apps show; play AAC in MP4 (also with the index at the end, as phones write it) and Opus in WebM or Ogg (from browsers without AAC); checked with generated audio through a file-backed sound device, and the current app plays what the new one records |
 | Desktop app: replies, reactions, forwarding | not yet |
 | CLI in Rust | not started |
 

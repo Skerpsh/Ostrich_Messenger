@@ -47,11 +47,9 @@ export struct FileItem {
     failed: string,
     // Height over width.
     ratio: float,
-    // Voice messages: loudness bars, 0-1.
+    // Voice messages: loudness bars, 0-1, and length.
     waveform: [float],
-    playing: bool,
-    // Played so far, 0-1.
-    position: float,
+    duration-ms: int,
 }
 
 // A file chosen to go with the next message.
@@ -70,8 +68,20 @@ export global Files {
     in property <string> viewer-message;
     in property <string> viewer-file;
     in property <string> viewer-error;
+    // The voice message playing (a file's id), and how far.
+    in property <string> playing;
+    in property <bool> paused;
+    in property <int> play-ms;
+    // A voice message being recorded.
+    in property <bool> recording;
+    in property <string> record-time;
+    in property <float> record-level;
     callback attach();
     callback remove(int);
+    callback play(string, string);
+    callback record();
+    // true sends it, false throws it away.
+    callback stop-record(bool);
     // A message's id and a file's id.
     callback open(string, string);
     callback save(string, string);
@@ -517,12 +527,75 @@ component FileRow inherits VerticalLayout {
             clicked => { Files.open(root.message-id, file.id); }
         }
     }
-    if file.kind != "image": Rectangle {
+    if file.kind == "voice": HorizontalLayout {
+        spacing: 10px;
+        padding: 4px;
+        property <bool> current: Files.playing == file.id;
+        property <float> done: current && file.duration-ms > 0 ? min(1, Files.play-ms / file.duration-ms) : 0;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: play-touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+            accessible-role: button;
+            accessible-label: (current && !Files.paused ? "Pause" : "Play") + " voice message, " + file.detail;
+            accessible-action-default => { Files.play(root.message-id, file.id); }
+            play-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Files.play(root.message-id, file.id); }
+            }
+            Text {
+                text: current && !Files.paused ? "❚❚" : "▶";
+                font-size: 13px;
+                color: Theme.on-accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: start;
+                height: 26px;
+                for bar[i] in file.waveform: Rectangle {
+                    width: 3px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: max(3px, bar * 24px);
+                            border-radius: 1.5px;
+                            background: i < done * file.waveform.length ? Theme.accent : Theme.muted;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    property <int> seconds: Math.floor(Files.play-ms / 1000);
+                    text: current ? Math.floor(seconds / 60) + ":" + (Math.mod(seconds, 60) < 10 ? "0" : "") + Math.mod(seconds, 60) : file.detail;
+                    color: Theme.muted;
+                    font-size: 11px;
+                }
+                save-link := Text {
+                    text: "Save";
+                    color: save-touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+                    font-size: 11px;
+                    save-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Files.save(root.message-id, file.id); }
+                    }
+                }
+            }
+        }
+    }
+    if file.kind == "file": Rectangle {
         min-width: 200px;
         border-radius: 8px;
         background: touch.has-hover ? Theme.hover : transparent;
         accessible-role: button;
-        accessible-label: (file.kind == "voice" ? "Voice message, " : "File ") + file.name + ", " + file.detail + ". Save";
+        accessible-label: "File " + file.name + ", " + file.detail + ". Save";
         accessible-action-default => { Files.save(root.message-id, file.id); }
         touch := TouchArea {
             mouse-cursor: pointer;
@@ -537,7 +610,7 @@ component FileRow inherits VerticalLayout {
                 border-radius: 18px;
                 background: Theme.accent;
                 Text {
-                    text: file.kind == "voice" ? "🎤" : "📄";
+                    text: "📄";
                     font-size: 16px;
                     color: Theme.on-accent;
                 }
@@ -545,7 +618,7 @@ component FileRow inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: file.kind == "voice" ? "Voice message" : file.name;
+                    text: file.name;
                     color: Theme.text;
                     overflow: elide;
                     font-size: 13px;
@@ -1322,7 +1395,47 @@ component ChatScreen inherits Rectangle {
                         color: Theme.danger;
                         font-size: 12px;
                     }
-                    HorizontalLayout {
+                    if Files.recording: HorizontalLayout {
+                        spacing: 12px;
+                        height: 64px;
+                        Rectangle {
+                            width: 12px;
+                            Rectangle {
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Theme.danger;
+                            }
+                        }
+                        Text {
+                            text: "Recording " + Files.record-time;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * Files.record-level;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.accent;
+                                animate width { duration: 90ms; }
+                            }
+                        }
+                        LinkButton {
+                            y: (parent.height - self.height) / 2;
+                            text: "Cancel";
+                            clicked => { Files.stop-record(false); }
+                        }
+                        PrimaryButton {
+                            width: 88px;
+                            y: (parent.height - self.height) / 2;
+                            text: "Send";
+                            clicked => { Files.stop-record(true); }
+                        }
+                    }
+                    if !Files.recording: HorizontalLayout {
                         spacing: 8px;
                         if root.editing == "": Rectangle {
                             width: 40px;
@@ -1357,6 +1470,26 @@ component ChatScreen inherits Rectangle {
                                     return accept;
                                 }
                                 reject
+                            }
+                        }
+                        if root.draft == "" && Files.picked.length == 0 && root.editing == "": Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 20px;
+                            background: mic-touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+                            accessible-role: button;
+                            accessible-label: "Record a voice message";
+                            accessible-action-default => { Files.record(); }
+                            mic-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                enabled: !Groups.key-changed && !Files.uploading;
+                                clicked => { Files.record(); }
+                            }
+                            Text {
+                                text: "🎤";
+                                font-size: 18px;
+                                color: Theme.on-accent;
                             }
                         }
                         PrimaryButton {
