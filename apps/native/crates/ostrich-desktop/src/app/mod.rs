@@ -2,6 +2,7 @@
 //! websocket and the app lock. The window only shows what this gives it.
 
 mod groups;
+mod settings;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -61,6 +62,15 @@ struct State {
     signed: HashMap<String, SignedGroup>,
     /// The keys each contact had when this device first saw them.
     known: KnownKeys,
+    /// Opened with the duress PIN: only the safe chats show.
+    duress: bool,
+    /// Times the app was opened with a PIN (the silent alert goes once each).
+    opened: u32,
+    alert_sent: u32,
+    /// Since when the window has been hidden or minimized (background lock).
+    away_since: Option<u64>,
+    /// Show when online, read receipts (the account's, on the server).
+    privacy: (bool, bool),
 }
 
 impl State {
@@ -94,6 +104,7 @@ pub struct Controller {
     state: Arc<Mutex<State>>,
     secrets: Arc<Secrets>,
     store: Arc<LocalStore>,
+    applock: Arc<Mutex<AppLock<Arc<LocalStore>>>>,
     server: String,
 }
 
@@ -144,6 +155,7 @@ impl Controller {
             rt,
             state: Arc::default(),
             secrets,
+            applock: Arc::new(Mutex::new(AppLock::load(store.clone()))),
             store,
             server,
         };
@@ -201,10 +213,19 @@ impl Controller {
         let c = self.clone();
         w.on_lock(move || c.lock_now());
         self.wire_groups(w);
+        self.wire_settings(w);
     }
 
-    fn lock(&self) -> AppLock<&LocalStore> {
-        AppLock::load(self.store.as_ref())
+    /// Checks now and then whether the app should lock in the background.
+    pub fn start_timers(&self) -> slint::Timer {
+        let timer = slint::Timer::default();
+        let c = self.clone();
+        timer.start(slint::TimerMode::Repeated, Duration::from_secs(5), move || c.check_background());
+        timer
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, AppLock<Arc<LocalStore>>> {
+        self.applock.lock().unwrap()
     }
 
     /// At start: the remembered session, behind the app lock if there is one.
@@ -361,6 +382,7 @@ impl Controller {
     fn signed_in(&self) {
         let Some(acc) = self.client() else { return };
         self.state.lock().unwrap().known = self.load_known(&acc.user_id);
+        self.load_privacy();
         let c = self.clone();
         self.rt.spawn(async move {
             let _ = acc.client.set_signing_key(&acc.private_key).await;
@@ -377,7 +399,12 @@ impl Controller {
         w.set_pin("".into());
         let result = self.lock().enter_pin(&pin, now_ms());
         match result {
-            Ok(PinResult::Unlock) | Ok(PinResult::Duress) => {
+            Ok(r @ (PinResult::Unlock | PinResult::Duress)) => {
+                {
+                    let mut s = self.state.lock().unwrap();
+                    s.duress = r == PinResult::Duress;
+                    s.opened += 1;
+                }
                 w.set_error("".into());
                 w.set_screen("chats".into());
                 self.signed_in();
@@ -402,15 +429,17 @@ impl Controller {
     }
 
     fn lock_now(&self) {
-        let mut lock = self.lock();
-        if lock.config().is_none() {
-            // A first PIN is set in Settings (next stage); until then "Lock"
-            // without a PIN does nothing.
-            self.ui(|w| w.set_status("Set a PIN in Settings to lock the app".into()));
-            return;
+        {
+            let mut lock = self.lock();
+            if lock.config().is_none() {
+                self.ui(|w| w.set_status("Set a PIN in Settings to lock the app".into()));
+                return;
+            }
+            lock.lock_now();
         }
-        lock.lock_now();
         self.stop_realtime();
+        self.close_chat();
+        self.state.lock().unwrap().away_since = None;
         self.ui(|w| {
             w.set_messages(ModelRc::default());
             w.set_screen("lock".into());
@@ -421,6 +450,7 @@ impl Controller {
     /// then everything of Ostrich on this device goes.
     fn wipe(&self) {
         let acc = self.client();
+        self.lock().forget();
         self.stop_realtime();
         *self.state.lock().unwrap() = State::default();
         self.secrets.remove("session");
@@ -443,6 +473,11 @@ impl Controller {
 
     fn logout(&self) {
         let acc = self.client();
+        // The app lock and "Head in the sand" belong to the account's data on
+        // this device, as in the app.
+        let _ = self.lock().turn_off();
+        let _ = self.store.remove(ostrich_core::lock::DURESS_KEY);
+        let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.stop_realtime();
         *self.state.lock().unwrap() = State::default();
         self.secrets.remove("session");
@@ -488,6 +523,7 @@ impl Controller {
                 self.render_chats();
                 self.render_header();
                 self.load_group_keys();
+                self.send_duress_alert();
             }
             Err(ApiError::SessionExpired) => self.logout(),
             Err(e) => {
@@ -498,10 +534,12 @@ impl Controller {
     }
 
     fn render_chats(&self) {
+        let filter = self.shown_filter();
         let (items, total) = {
             let s = self.state.lock().unwrap();
             let Some(me) = s.me() else { return };
-            let mut chats: Vec<&Chat> = s.chats.iter().collect();
+            let shown = |c: &Chat| filter.as_ref().is_none_or(|d| d.shows(&c.id));
+            let mut chats: Vec<&Chat> = s.chats.iter().filter(|c| shown(c)).collect();
             chats.sort_by(|a, b| {
                 let at = |c: &Chat| {
                     c.last_message
@@ -512,7 +550,7 @@ impl Controller {
                 b.pinned.cmp(&a.pinned).then_with(|| at(b).cmp(&at(a)))
             });
             let items: Vec<ChatItem> = chats.iter().map(|c| view::chat_item(&me, c)).collect();
-            let total: u32 = s.chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
+            let total: u32 = chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
             (items, total)
         };
         if let Some(tray) = &self.tray {
@@ -538,6 +576,8 @@ impl Controller {
                     c.reload_chats().await;
                     c.ui(|w| w.set_search("".into()));
                     if let Some(id) = v.pointer("/chat/id").and_then(|v| v.as_str()) {
+                        c.show_in_duress(id);
+                        c.render_chats();
                         c.open_chat(id.to_owned());
                     }
                 }
@@ -1135,7 +1175,9 @@ impl Controller {
                     if known && let Some(chat) = self.state.lock().unwrap().chats.iter_mut().find(|c| c.id == chat_id) {
                         chat.unread_count += 1;
                     }
-                    if !muted {
+                    // Opened with the duress PIN, hidden chats stay silent.
+                    let hidden = self.shown_filter().is_some_and(|d| !d.shows(&chat_id));
+                    if !muted && !hidden {
                         notify(&title.unwrap_or_else(|| "Ostrich".into()));
                     }
                 }

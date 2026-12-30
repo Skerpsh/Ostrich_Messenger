@@ -117,6 +117,20 @@ impl LockStore for LocalStore {
     }
 }
 
+impl LockStore for std::sync::Arc<LocalStore> {
+    fn get(&self, key: &str) -> Option<String> {
+        self.read_string(key)
+    }
+
+    fn set(&mut self, key: &str, value: &str) -> Result<(), Error> {
+        self.write(key, value.as_bytes())
+    }
+
+    fn remove(&mut self, key: &str) -> Result<(), Error> {
+        LocalStore::remove(self, key)
+    }
+}
+
 impl LockStore for &LocalStore {
     fn get(&self, key: &str) -> Option<String> {
         self.read_string(key)

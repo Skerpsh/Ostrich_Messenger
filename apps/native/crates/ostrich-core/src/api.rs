@@ -408,6 +408,13 @@ impl Client {
             .map(drop)
     }
 
+    /// Whether others see the user online and last seen, and whether read
+    /// receipts are exchanged.
+    pub async fn set_privacy(&self, show_presence: bool, read_receipts: bool) -> Result<()> {
+        let body = json!({ "show_presence": show_presence, "read_receipts": read_receipts });
+        self.request::<Value>(Method::PUT, "/api/auth/privacy", Some(&body)).await.map(drop)
+    }
+
     // --- chats and messages ---
 
     pub async fn chats(&self) -> Result<Vec<Chat>> {
