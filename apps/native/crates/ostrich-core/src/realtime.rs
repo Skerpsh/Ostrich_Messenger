@@ -69,6 +69,8 @@ pub enum Event {
         chat_id: String,
     },
     SettingsChanged,
+    /// "If I disappear" changed on another device, or a warning was sent.
+    Disappear,
     /// "call_incoming", the call signals and the events this client does not
     /// know yet: the raw JSON, so nothing is lost.
     Other {
@@ -165,6 +167,7 @@ pub fn parse_event(text: &str) -> Option<Event> {
         "chats_changed" => Event::ChatsChanged,
         "chat_deleted" => Event::ChatDeleted { chat_id: raw.chat_id },
         "settings_changed" => Event::SettingsChanged,
+        "disappear" => Event::Disappear,
         "error" => Event::Error { error: raw.error },
         _ => Event::Other {
             kind: raw.kind,

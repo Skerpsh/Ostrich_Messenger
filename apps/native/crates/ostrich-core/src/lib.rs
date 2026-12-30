@@ -9,6 +9,10 @@
 pub mod api;
 pub mod chain;
 pub mod crypto;
+#[cfg(feature = "net")]
+pub mod disappear;
+#[cfg(feature = "net")]
+pub mod fake;
 pub mod group;
 #[cfg(feature = "net")]
 pub mod groups;

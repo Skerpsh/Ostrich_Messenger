@@ -447,3 +447,93 @@ async fn recovery_through_friends() {
     assert_eq!(*again.private_key, *owner.private_key);
     assert!(anon.login(&owner.user.username, password, &old_id).await.is_err());
 }
+
+/// "If I disappear": on, a message left, "I'm here", and (with the database)
+/// the server sending the message once the days have passed.
+#[tokio::test]
+async fn if_i_disappear() {
+    let Some(server) = server() else {
+        eprintln!("OSTRICH_E2E_SERVER not set: skipped");
+        return;
+    };
+    let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
+    let password = "correct horse battery";
+    let owner = anon.register(&name("gone"), password).await.unwrap();
+    let friend = anon.register(&name("heir"), password).await.unwrap();
+    let o = anon.clone().with_token(&owner.token);
+    let f = anon.clone().with_token(&friend.token);
+    o.create_chat(&friend.user.username).await.unwrap();
+    let chat = o
+        .chats()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.username == friend.user.username)
+        .expect("the chat is listed");
+
+    assert!(!o.disappear().await.unwrap().on());
+    assert!(o.set_disappear(1).await.is_err(), "fewer than the minimum");
+    let status = o.set_disappear(2).await.unwrap();
+    assert_eq!(status.switch.as_ref().map(|s| s.days), Some(2));
+
+    let ostrich_id = owner.new_ostrich_id.clone().unwrap();
+    assert!(
+        o.checked_ostrich_id(&crypto::generate_ostrich_id(), &owner.private_key)
+            .await
+            .is_err()
+    );
+    let heir = o.checked_ostrich_id(&ostrich_id, &owner.private_key).await.unwrap();
+    let id = crypto::new_message_id();
+    let body = ostrich_core::payload::encode_payload(&ostrich_core::payload::Payload {
+        text: "If you read this, I am gone".into(),
+        heir: heir.clone(),
+        ..Default::default()
+    });
+    let content = crypto::encrypt_message(&body, &id, &owner.user.id, &owner.private_key, &chat.public_key, &chat.id).unwrap();
+    let status = o.save_left_message(&id, &chat.id, &content, &[]).await.unwrap();
+    assert_eq!(status.messages.len(), 1);
+    assert!(!status.messages[0].stale);
+    let alive = o.disappear_alive().await.unwrap();
+    assert_eq!(alive.was_warned, 0);
+    assert!(alive.status.on());
+
+    let Ok(db) = std::env::var("OSTRICH_E2E_DATABASE_URL") else {
+        eprintln!("OSTRICH_E2E_DATABASE_URL not set: the days are not skipped");
+        assert!(o.turn_off_disappear().await.unwrap().switch.is_none());
+        return;
+    };
+    let sql = format!(
+        "UPDATE disappear_switches SET last_active_at = now() - interval '3 days', warned = 3 WHERE user_id = '{}'",
+        owner.user.id
+    );
+    assert!(
+        std::process::Command::new("psql")
+            .arg(&db)
+            .arg("-c")
+            .arg(&sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The server looks once a minute.
+    let mut sent = None;
+    for _ in 0..40 {
+        let page = f.messages(&chat.id, None).await.unwrap();
+        if let Some(m) = page.messages.into_iter().find(|m| m.id == id) {
+            sent = Some(m);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    let sent = sent.expect("sent by the server");
+    assert_eq!(sent.sent_after_days, Some(2));
+    let peer = crypto::public_key_of(&owner.private_key);
+    let crypto::Decrypted::Ok(opened) =
+        crypto::decrypt_message(&sent.content, &sent.id, &sent.sender_id, Some(&friend.private_key), &peer, &chat.id)
+    else {
+        panic!("the friend reads it");
+    };
+    assert_eq!(ostrich_core::payload::decode_payload(&opened).heir, heir);
+    let after = o.disappear().await.unwrap();
+    assert!(after.switch.as_ref().is_some_and(|s| s.triggered_at.is_some()) && !after.on());
+}

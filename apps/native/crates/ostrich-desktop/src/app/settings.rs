@@ -2,6 +2,7 @@
 //! the sand"), the background lock, and the account.
 
 use ostrich_core::api::NewMessage;
+use ostrich_core::fake::FakeData;
 use ostrich_core::lock::{DuressAlert, DuressConfig, valid_pin};
 use ostrich_core::payload::{self, Payload};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -19,6 +20,7 @@ impl Controller {
             c.render_settings();
             c.load_sessions();
             c.load_recovery();
+            c.load_disappear();
         });
         let c = self.clone();
         p.on_submit_flow(move |current, new, repeat| c.submit_flow(current.to_string(), new.to_string(), repeat.to_string()));
@@ -163,6 +165,9 @@ impl Controller {
                 }
                 "duress-on" => {
                     lock.set_duress_pin(Some(&new)).map_err(e)?;
+                    // Made up again, from the safe chats, when first needed.
+                    let mut store = self.store.clone();
+                    let _ = ostrich_core::lock::LockStore::remove(&mut store, ostrich_core::lock::DURESS_FAKE_KEY);
                     if self.duress_config().is_none() {
                         let mut store = self.store.clone();
                         DuressConfig::default().save(&mut store).map_err(e)?;
@@ -264,6 +269,38 @@ impl Controller {
             return None;
         }
         Some(self.duress_config().unwrap_or_default())
+    }
+
+    /// Opened with the duress PIN: the made-up values Settings shows for
+    /// recovery, "If I disappear" and devices (made the first time, from the
+    /// safe chats, and kept). `None` when not.
+    pub(super) fn fake(&self) -> Option<FakeData> {
+        let config = self.shown_filter()?;
+        if let Some(fake) = FakeData::load(&self.store) {
+            return Some(fake);
+        }
+        let friends: Vec<(String, String)> = {
+            let s = self.state.lock().unwrap();
+            s.chats
+                .iter()
+                .filter(|c| c.kind == "direct" && !c.user_id.is_empty() && config.shows(&c.id))
+                .map(|c| (c.user_id.clone(), c.username.clone()))
+                .collect()
+        };
+        let fake = FakeData::make(&friends);
+        let mut store = self.store.clone();
+        let _ = fake.save(&mut store);
+        Some(fake)
+    }
+
+    /// A change made while opened with the duress PIN: only the made-up
+    /// values change.
+    pub(super) fn change_fake(&self, change: impl FnOnce(&mut FakeData)) -> Option<FakeData> {
+        let mut fake = self.fake()?;
+        change(&mut fake);
+        let mut store = self.store.clone();
+        let _ = fake.save(&mut store);
+        Some(fake)
     }
 
     /// A chat started while opened with the duress PIN stays shown then.

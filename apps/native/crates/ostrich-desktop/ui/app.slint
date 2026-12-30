@@ -2,7 +2,7 @@
 // src/ (Rust); this file only lays out what it is given and reports what the
 // user does through callbacks.
 
-import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint, ScrollView, Switch, CheckBox, SpinBox } from "std-widgets.slint";
+import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint, ScrollView, Switch, CheckBox, SpinBox, ComboBox } from "std-widgets.slint";
 export { Palette }
 
 // The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
@@ -122,6 +122,11 @@ export struct MessageItem {
     editable: bool,
     // Written by the server about a group (someone joined, left...).
     system: bool,
+    // "If I disappear": sent by the server for the sender.
+    automatic: string,
+    // An OstrichID left in it, and over it what it is.
+    heir-title: string,
+    heir-id: string,
 }
 
 // A message the search found.
@@ -265,6 +270,50 @@ export global Recovery {
     callback forget();
     // Goes to a logged-out screen ("recover", "login").
     callback show(string);
+}
+
+// "If I disappear": the account's switch and the messages it sends.
+export struct LeftItem {
+    id: string,
+    title: string,
+    text: string,
+    // Not sendable as it is: to be written again.
+    stale: bool,
+}
+
+export global Disappear {
+    in property <string> summary;
+    in property <bool> on;
+    in property <bool> gone-off;
+    in-out property <string> days;
+    in property <string> saved-days;
+    in property <string> days-problem;
+    in property <[LeftItem]> messages;
+    in property <string> notice;
+    // Over the chats: came back after a warning, or it went off.
+    in property <string> banner;
+    callback days-edited(string);
+    callback save-days(string);
+    callback turn-off();
+    callback delete(string);
+    // "" for a new message.
+    callback edit(string);
+    callback dismiss-banner();
+    // The message being written.
+    in property <bool> editing;
+    in property <[string]> targets;
+    in-out property <int> target;
+    in-out property <string> text;
+    in property <string> files;
+    in-out property <bool> heir;
+    in property <bool> heir-kept;
+    in-out property <string> ostrich-id;
+    in property <string> error;
+    in property <bool> saving;
+    callback add-files();
+    callback clear-files();
+    callback save(string, int, bool, string);
+    callback cancel();
 }
 
 export struct MemberItem {
@@ -1038,6 +1087,13 @@ component Bubble inherits HorizontalLayout {
                     font-size: 12px;
                     font-italic: true;
                 }
+                if message.automatic != "": Text {
+                    text: "⏳ " + message.automatic;
+                    color: Theme.accent;
+                    font-size: 12px;
+                    font-italic: true;
+                    wrap: word-wrap;
+                }
                 if message.quote-sender != "": HorizontalLayout {
                     spacing: 6px;
                     Rectangle {
@@ -1076,6 +1132,29 @@ component Bubble inherits HorizontalLayout {
                     wrap: word-wrap;
                     font-size: message.system ? 12px : 14px;
                     horizontal-alignment: message.system ? center : left;
+                }
+                if message.heir-id != "": Rectangle {
+                    background: Theme.panel-alt;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        Text { text: message.heir-title; color: Theme.text; font-weight: 600; wrap: word-wrap; }
+                        // Selectable, to copy.
+                        TextInput {
+                            text: message.heir-id;
+                            read-only: true;
+                            color: Theme.text;
+                            font-family: "monospace";
+                            font-size: 14px;
+                        }
+                        Text {
+                            text: "With their username and password it opens their account and all their messages. Keep it somewhere safe.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
                 if message.reactions.length > 0: HorizontalLayout {
                     spacing: 4px;
@@ -1642,8 +1721,8 @@ component SettingsDialog inherits Dialog {
                 }
                 if Devices.notice != "": Note { text: Devices.notice; }
 
-                if !Prefs.duress: SectionTitle { text: "Recovery through friends"; }
-                if !Prefs.duress: Note { text: "If you lose your OstrichID, guardians you trust can give it back: it is split among them, and only enough of them together can rebuild it. " + Recovery.summary; }
+                SectionTitle { text: "Recovery through friends"; }
+                Note { text: "If you lose your OstrichID, guardians you trust can give it back: it is split among them, and only enough of them together can rebuild it. " + Recovery.summary; }
                 for request in Recovery.requests: VerticalLayout {
                     spacing: 4px;
                     Text { text: request.text; color: Theme.danger; wrap: word-wrap; }
@@ -1652,11 +1731,11 @@ component SettingsDialog inherits Dialog {
                         LinkButton { width: 80px; text: "It's not me"; clicked => { Recovery.not-me(request.id); } }
                     }
                 }
-                if !Prefs.duress && Recovery.candidates.length > 0: Text {
+                if Recovery.candidates.length > 0: Text {
                     text: "Choose " + 2 + " to " + 10 + " guardians among your chats:";
                     color: Theme.text;
                 }
-                if !Prefs.duress: VerticalLayout {
+                VerticalLayout {
                     spacing: 4px;
                     alignment: start;
                     for person in Recovery.candidates: HorizontalLayout {
@@ -1668,7 +1747,7 @@ component SettingsDialog inherits Dialog {
                         }
                     }
                 }
-                if !Prefs.duress && Recovery.picked >= 2: HorizontalLayout {
+                if Recovery.picked >= 2: HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     Text { text: "Needed to give it back:"; color: Theme.text; vertical-alignment: center; }
@@ -1680,17 +1759,17 @@ component SettingsDialog inherits Dialog {
                     }
                     Text { text: "of " + Recovery.picked; color: Theme.text; vertical-alignment: center; }
                 }
-                if !Prefs.duress && Recovery.picked >= 2: LineEdit {
+                if Recovery.picked >= 2: LineEdit {
                     placeholder-text: "Your OstrichID (it is not kept on this device)";
                     text <=> Recovery.ostrich-id;
                 }
-                if !Prefs.duress: HorizontalLayout {
+                HorizontalLayout {
                     spacing: 16px;
                     alignment: start;
                     if Recovery.picked >= 2: LinkButton { width: 110px; text: "Save guardians"; clicked => { Recovery.save(Recovery.ostrich-id, Recovery.threshold); } }
                     if Recovery.summary != "No guardians yet.": LinkButton { width: 120px; text: "Remove guardians"; clicked => { Recovery.remove(); } }
                 }
-                if !Prefs.duress && Recovery.friends.length > 0: Text { text: "Friends you are a guardian for"; color: Theme.text; }
+                if Recovery.friends.length > 0: Text { text: "Friends you are a guardian for"; color: Theme.text; }
                 for friend in Recovery.friends: VerticalLayout {
                     spacing: 4px;
                     property <string> typed;
@@ -1702,7 +1781,144 @@ component SettingsDialog inherits Dialog {
                         LinkButton { width: 70px; text: "Approve"; clicked => { Recovery.approve(friend.setup-id, typed); } }
                     }
                 }
-                if !Prefs.duress && Recovery.notice != "": Note { text: Recovery.notice; }
+                if Recovery.notice != "": Note { text: Recovery.notice; }
+
+                SectionTitle { text: "If I disappear"; }
+                Note { text: "If you do not open Ostrich for the days you choose, on any device, the messages below are sent for you, marked as sent automatically. A week, a day and an hour before, your phones are notified; opening Ostrich starts the days again. The messages are encrypted here like any other: the server keeps them as ciphertext and only knows whom they go to and when."; }
+                Text { text: Disappear.summary; color: Disappear.gone-off ? Theme.accent : Disappear.on ? Theme.text : Theme.text-soft; wrap: word-wrap; }
+                off-box := VerticalLayout {
+                    spacing: 8px;
+                    property <bool> confirm-off;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for preset in [7, 30, 90, 180, 365]: Chip {
+                            text: preset == 365 ? "A year" : preset + " days";
+                            selected: Disappear.days == preset;
+                            clicked => {
+                                Disappear.days = preset;
+                                Disappear.days-edited(Disappear.days);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text { text: "Days without Ostrich:"; color: Theme.text; vertical-alignment: center; }
+                        LineEdit {
+                            width: 90px;
+                            input-type: InputType.number;
+                            placeholder-text: "30";
+                            text <=> Disappear.days;
+                            edited(text) => { Disappear.days-edited(text); }
+                        }
+                        if Disappear.days-problem != "": Text { text: Disappear.days-problem; color: Theme.danger; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        if Disappear.days != "" && Disappear.days-problem == "" && !(Disappear.on && Disappear.days == Disappear.saved-days): LinkButton {
+                            width: 100px;
+                            text: Disappear.on ? "Save the days" : "Turn on";
+                            clicked => { Disappear.save-days(Disappear.days); }
+                        }
+                        if Disappear.on || Disappear.gone-off: LinkButton {
+                            width: off-box.confirm-off ? 330px : 70px;
+                            text: off-box.confirm-off ? "Click again: turn it off and delete the messages" : "Turn off";
+                            clicked => {
+                                if (off-box.confirm-off) {
+                                    off-box.confirm-off = false;
+                                    Disappear.turn-off();
+                                } else {
+                                    off-box.confirm-off = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if Disappear.on: Text { text: "Messages"; color: Theme.text; font-weight: 600; }
+                if Disappear.on: Note { text: "Each goes to one chat or group. A group's message must be written again when its key changes (someone left)."; }
+                if Disappear.on: VerticalLayout {
+                    spacing: 6px;
+                    for left in Disappear.messages: HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { text: left.title; color: Theme.text; overflow: elide; }
+                            Text { text: left.text; color: left.stale ? Theme.danger : Theme.muted; font-size: 12px; overflow: elide; }
+                        }
+                        LinkButton { width: 34px; text: "Edit"; clicked => { Disappear.edit(left.id); } }
+                        LinkButton { width: 48px; text: "Delete"; clicked => { Disappear.delete(left.id); } }
+                    }
+                }
+                if Disappear.on && !Disappear.editing: HorizontalLayout {
+                    alignment: start;
+                    LinkButton { width: 110px; text: "Add a message"; clicked => { Disappear.edit(""); } }
+                }
+                if Disappear.on && Disappear.editing: Rectangle {
+                    background: Theme.panel-alt;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Send it to"; color: Theme.text; vertical-alignment: center; }
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                model: Disappear.targets;
+                                current-index <=> Disappear.target;
+                            }
+                        }
+                        TextEdit {
+                            height: 90px;
+                            wrap: word-wrap;
+                            placeholder-text: "Message";
+                            text <=> Disappear.text;
+                        }
+                        if Disappear.files != "": Text { text: "📎 " + Disappear.files; color: Theme.text-soft; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            LinkButton { width: 70px; text: "Add files"; clicked => { Disappear.add-files(); } }
+                            if Disappear.files != "": LinkButton { width: 100px; text: "Remove files"; clicked => { Disappear.clear-files(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Leave my OstrichID"; color: Theme.text; }
+                                Text { text: "Off unless you turn it on."; color: Theme.muted; font-size: 12px; }
+                            }
+                            Switch { checked <=> Disappear.heir; }
+                        }
+                        if Disappear.heir: Text {
+                            text: "Whoever reads this message gets your OstrichID. With your password too, they can log in as you and read all your messages, and an OstrichID cannot be changed. If it goes off by mistake, they keep it. To log in they also need your password: write it in the message only if you mean it.";
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                        if Disappear.heir: LineEdit {
+                            placeholder-text: Disappear.heir-kept ? "Your OstrichID (kept; type it to change)" : "Your OstrichID";
+                            text <=> Disappear.ostrich-id;
+                        }
+                        if Disappear.error != "": Text { text: Disappear.error; color: Theme.danger; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            LinkButton {
+                                width: 60px;
+                                text: Disappear.saving ? "Saving…" : "Save";
+                                clicked => {
+                                    if (!Disappear.saving) {
+                                        Disappear.save(Disappear.text, Disappear.target, Disappear.heir, Disappear.ostrich-id);
+                                    }
+                                }
+                            }
+                            LinkButton { width: 60px; text: "Cancel"; clicked => { Disappear.cancel(); } }
+                        }
+                    }
+                }
+                if Disappear.notice != "": Note { text: Disappear.notice; }
 
                 SectionTitle { text: "Account"; }
                 HorizontalLayout {
@@ -1798,6 +2014,30 @@ component ChatScreen inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         text: "New group";
                         clicked => { Groups.overlay = "new-group"; }
+                    }
+                }
+                if Disappear.banner != "": Rectangle {
+                    background: Theme.accent-soft;
+                    border-radius: 10px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Disappear.banner;
+                            color: Theme.text;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Prefs.open(); Groups.overlay = "settings"; }
+                            }
+                        }
+                        LinkButton {
+                            width: 14px;
+                            text: "✕";
+                            clicked => { Disappear.dismiss-banner(); }
+                        }
                     }
                 }
                 if root.status != "": Text {

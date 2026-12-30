@@ -31,6 +31,55 @@ pub struct Picked {
     pub height: u32,
 }
 
+/// Files chosen on disk, read to go with a message (with what was wrong
+/// with any left out).
+pub(super) fn read_files(paths: Vec<std::path::PathBuf>) -> (Vec<Picked>, Option<String>) {
+    let mut picked = Vec::new();
+    let mut problem = None;
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        match std::fs::metadata(&path) {
+            Ok(m) if m.len() > MAX_FILE_BYTES => {
+                problem = Some(format!("{name} is larger than 25 MB"));
+                continue;
+            }
+            Err(e) => {
+                problem = Some(format!("{name}: {e}"));
+                continue;
+            }
+            Ok(_) => {}
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                problem = Some(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        let mime = mime_of(&path);
+        let (width, height) = if view::is_image(&mime) {
+            image::ImageReader::new(std::io::Cursor::new(&bytes))
+                .with_guessed_format()
+                .ok()
+                .and_then(|r| r.into_dimensions().ok())
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+        picked.push(Picked {
+            name,
+            mime,
+            bytes,
+            width,
+            height,
+        });
+    }
+    (picked, problem)
+}
+
 /// The type a file is sent as: pictures only as the four every client shows.
 fn mime_of(path: &Path) -> String {
     let guess = mime_guess::from_path(path).first_or_octet_stream();
@@ -141,53 +190,7 @@ impl Controller {
                 return;
             };
             let paths: Vec<_> = handles.iter().map(|h| h.path().to_path_buf()).collect();
-            let read = tokio::task::spawn_blocking(move || {
-                let mut picked = Vec::new();
-                let mut problem = None;
-                for path in paths {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "file".into());
-                    match std::fs::metadata(&path) {
-                        Ok(m) if m.len() > MAX_FILE_BYTES => {
-                            problem = Some(format!("{name} is larger than 25 MB"));
-                            continue;
-                        }
-                        Err(e) => {
-                            problem = Some(format!("{name}: {e}"));
-                            continue;
-                        }
-                        Ok(_) => {}
-                    }
-                    let bytes = match std::fs::read(&path) {
-                        Ok(b) => b,
-                        Err(e) => {
-                            problem = Some(format!("{name}: {e}"));
-                            continue;
-                        }
-                    };
-                    let mime = mime_of(&path);
-                    let (width, height) = if view::is_image(&mime) {
-                        image::ImageReader::new(std::io::Cursor::new(&bytes))
-                            .with_guessed_format()
-                            .ok()
-                            .and_then(|r| r.into_dimensions().ok())
-                            .unwrap_or((0, 0))
-                    } else {
-                        (0, 0)
-                    };
-                    picked.push(Picked {
-                        name,
-                        mime,
-                        bytes,
-                        width,
-                        height,
-                    });
-                }
-                (picked, problem)
-            })
-            .await;
+            let read = tokio::task::spawn_blocking(move || read_files(paths)).await;
             let Ok((picked, mut problem)) = read else { return };
             {
                 let mut s = c.state.lock().unwrap();

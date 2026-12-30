@@ -107,6 +107,9 @@ fn describe(p: &Payload, own: bool) -> (String, String) {
             .unwrap_or_default();
         return (String::new(), format!("🔒 Sealed letter · opens {opens}"));
     }
+    if !p.heir.is_empty() && p.text.is_empty() {
+        files = "🔑 OstrichID".to_owned();
+    }
     (p.text.clone(), files)
 }
 
@@ -197,6 +200,7 @@ pub fn message_item(
     let system = m.kind == "system";
     let mut rows = Vec::new();
     let mut forwarded = String::new();
+    let mut heir = String::new();
     let (text, files_line, warning) = if system {
         let mut text = groups_api::system_text(&m.sender_id, &m.sender_username, &m.content, me.id);
         let unsigned = me.signed.get(&chat.id).is_some_and(|g| g.system_unsigned(&m.content));
@@ -216,11 +220,16 @@ pub fn message_item(
         match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
             Decrypted::Ok(plain) => {
                 let p = me.letter(&m.id, payload::decode_payload(&plain));
-                let (text, files_line) = describe(&p, own);
+                let (text, mut files_line) = describe(&p, own);
+                // The OstrichID shows in its own box.
+                if !p.heir.is_empty() && p.text.is_empty() {
+                    files_line.clear();
+                }
                 rows = file_items(&p.attachments, files, to_load);
                 if !p.forwarded_from.is_empty() {
                     forwarded = format!("Forwarded from @{}", p.forwarded_from);
                 }
+                heir = p.heir.clone();
                 let legacy = if crypto::is_legacy_message(&m.content) {
                     "Older encryption: the server could have moved this message"
                 } else {
@@ -254,7 +263,32 @@ pub fn message_item(
         ),
         None => (String::new(), String::new()),
     };
+    let sender = if own {
+        String::new()
+    } else if m.sender_username.is_empty() {
+        chat.username.clone()
+    } else {
+        m.sender_username.clone()
+    };
+    // "If I disappear": sent by the server for the sender.
+    let automatic = match m.sent_after_days {
+        Some(days) if own => format!("Sent automatically: you had not opened Ostrich for {days} days"),
+        Some(days) => format!("Sent automatically: @{sender} had not opened Ostrich for {days} days"),
+        None => String::new(),
+    };
+    let heir_title = match (heir.is_empty(), own) {
+        (true, _) => String::new(),
+        (false, true) => "🔑 Your OstrichID".to_owned(),
+        (false, false) => format!("🔑 @{sender} left you their OstrichID"),
+    };
     MessageItem {
+        automatic: automatic.into(),
+        heir_title: heir_title.into(),
+        heir_id: if heir.is_empty() {
+            Default::default()
+        } else {
+            crypto::format_ostrich_id(&heir).into()
+        },
         id: m.id.clone().into(),
         mine: own,
         sender: if chat.kind == "group" {
