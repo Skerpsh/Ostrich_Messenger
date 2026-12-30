@@ -541,6 +541,7 @@ export function useGroupPhoto(photo: GroupInfo["photo"] | undefined) {
   const id = photo?.id;
   const key = photo?.key;
   const mime = photo?.mime;
+  const hash = photo?.hash;
 
   useEffect(() => {
     if (!id || !key || !mime) {
@@ -550,7 +551,7 @@ export function useGroupPhoto(photo: GroupInfo["photo"] | undefined) {
     let current = true;
     let uri: string | null = null;
 
-    withToken((token) => loadAttachment(token, { id, key, mime, name: "photo", size: 0 })).then(
+    withToken((token) => loadAttachment(token, { id, key, hash, mime, name: "photo", size: 0 })).then(
       (bytes) => {
         if (current) {
           uri = imageSource(bytes, mime);
@@ -567,7 +568,7 @@ export function useGroupPhoto(photo: GroupInfo["photo"] | undefined) {
         URL.revokeObjectURL(uri);
       }
     };
-  }, [id, key, mime, withToken]);
+  }, [id, key, hash, mime, withToken]);
 
   return id && shown?.id === id ? shown.uri : null;
 }

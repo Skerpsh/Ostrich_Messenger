@@ -18,6 +18,9 @@ const payloadMarker = "\u001eostrich1:"
 type attachment struct {
 	ID  string
 	Key string
+	// hex(SHA-256) of the encrypted file, checked on download; files of
+	// older messages have none.
+	Hash string
 	// Name and MIME type as the sender gave them: shown, never used as a
 	// path without cleaning (see saveAttachment).
 	Name string
@@ -92,6 +95,7 @@ type wireAttachment struct {
 	H int    `json:"h,omitempty"`
 	D *int64 `json:"d,omitempty"`
 	V string `json:"v,omitempty"`
+	X string `json:"x,omitempty"`
 }
 
 type payloadWire struct {
@@ -105,7 +109,7 @@ type payloadWire struct {
 }
 
 func toWire(a attachment) wireAttachment {
-	w := wireAttachment{I: a.ID, K: a.Key, N: a.Name, M: a.Mime, S: a.Size, V: a.Waveform}
+	w := wireAttachment{I: a.ID, K: a.Key, N: a.Name, M: a.Mime, S: a.Size, V: a.Waveform, X: a.Hash}
 
 	if a.Width > 0 && a.Height > 0 {
 		w.W, w.H = a.Width, a.Height
@@ -127,6 +131,10 @@ func fromWire(a wireAttachment) (attachment, bool) {
 
 	item := attachment{
 		ID: a.I, Key: a.K, Name: a.N, Mime: a.M, Size: a.S, Width: a.W, Height: a.H, Waveform: a.V,
+	}
+
+	if attachmentHashRE.MatchString(a.X) {
+		item.Hash = a.X
 	}
 
 	if a.D != nil && *a.D >= 0 {

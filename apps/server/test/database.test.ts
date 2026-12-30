@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, before, test } from "node:test";
 import Fastify from "fastify";
-import { DAILY_UPLOAD_BYTES, insertWithinQuota } from "../src/attachments.js";
+import { unlink } from "node:fs/promises";
+import { attachmentPath, DAILY_UPLOAD_BYTES, ensureAttachmentsDir, insertWithinQuota } from "../src/attachments.js";
 import { db } from "../src/database.js";
 import { checkSwitches } from "../src/disappear.js";
 import { hangUp, startCall } from "../src/calls.js";
 import { createMessage } from "../src/messages.js";
 import { hashPassword } from "../src/passwords.js";
 import { createSession } from "../src/routes/auth.js";
+import attachmentsRoutes from "../src/routes/attachments.js";
 import chatsRoutes from "../src/routes/chats.js";
 import messagesRoutes from "../src/routes/messages.js";
 import recoveryRoutes from "../src/routes/recovery.js";
@@ -146,7 +148,7 @@ test("parallel uploads stay within the daily quota", options, async () => {
   const size = Math.floor(DAILY_UPLOAD_BYTES * 0.4);
 
   const saved = await Promise.all(
-    Array.from({ length: 5 }, () => insertWithinQuota(crypto.randomUUID(), uploader, size)),
+    Array.from({ length: 5 }, () => insertWithinQuota(crypto.randomUUID(), uploader, size, null)),
   );
 
   assert.equal(saved.filter(Boolean).length, 2);
@@ -285,7 +287,7 @@ test("rooms: a persona sends the files its account uploaded", options, async () 
   const [room] = await listRooms(await user());
   const { account, persona } = await enter(room.id);
   const file = crypto.randomUUID();
-  assert.ok(await insertWithinQuota(file, account, 100));
+  assert.ok(await insertWithinQuota(file, account, 100, null));
 
   const sent = await createMessage(room.id, persona, "e3:0:AAAA", null, crypto.randomUUID(), [file]);
   assert.ok("message" in sent, JSON.stringify(sent));
@@ -356,4 +358,76 @@ test("recovery: wrong passwords are counted per account across addresses", optio
   // A new address, and even the right password, until the hour is over.
   assert.equal((await ask("right password", "10.0.1.1")).statusCode, 429);
   await server.close();
+});
+
+test("attachments: the hash of each file is kept, and a file that arrives otherwise is refused", options, async () => {
+  await ensureAttachmentsDir();
+  const uploader = await user();
+  const server = Fastify();
+  await server.register(attachmentsRoutes);
+  const token = await createSession(uploader, "test");
+  const ids: string[] = [];
+
+  const sealed = crypto.randomBytes(1000);
+  const hash = crypto.createHash("sha256").update(sealed).digest("hex");
+
+  const upload = (headers: Record<string, string>, body: Buffer = sealed) => {
+    const id = crypto.randomUUID();
+    ids.push(id);
+
+    return server
+      .inject({
+        method: "PUT",
+        url: `/api/attachments/${id}`,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream", ...headers },
+        payload: body,
+      })
+      .then((response) => ({ id, response }));
+  };
+
+  const stored = async (id: string) =>
+    (await db.query("SELECT encode(sha256, 'hex') AS sha256 FROM attachments WHERE id = $1", [id])).rows[0];
+
+  try {
+    // With the hash the app put in the message.
+    const ok = await upload({ "x-content-sha256": hash });
+    assert.equal(ok.response.statusCode, 201, ok.response.body);
+    assert.equal(ok.response.json().sha256, hash);
+    assert.equal((await stored(ok.id)).sha256, hash);
+
+    // Older apps send none: the server still knows it.
+    const old = await upload({});
+    assert.equal(old.response.statusCode, 201, old.response.body);
+    assert.equal((await stored(old.id)).sha256, hash);
+
+    // Changed on the way: refused, nothing kept.
+    const changed = Buffer.from(sealed);
+    changed[10] ^= 1;
+    const bad = await upload({ "x-content-sha256": hash }, changed);
+    assert.equal(bad.response.statusCode, 400);
+    assert.equal(await stored(bad.id), undefined);
+
+    const malformed = await upload({ "x-content-sha256": hash.toUpperCase() });
+    assert.equal(malformed.response.statusCode, 400);
+    assert.equal(await stored(malformed.id), undefined);
+
+    // A copy (forwarding) has the same bytes, so the same hash.
+    const copy = crypto.randomUUID();
+    ids.push(copy);
+    const copied = await server.inject({
+      method: "POST",
+      url: `/api/attachments/${ok.id}/copy`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { id: copy },
+    });
+    assert.equal(copied.statusCode, 201, copied.body);
+    assert.equal(copied.json().sha256, hash);
+    assert.equal((await stored(copy)).sha256, hash);
+  } finally {
+    await server.close();
+
+    for (const id of ids) {
+      await unlink(attachmentPath(id)).catch(() => {});
+    }
+  }
 });

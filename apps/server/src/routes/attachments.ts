@@ -10,6 +10,7 @@ import {
   insertWithinQuota,
   MAX_ATTACHMENT_BYTES,
   PART_SUFFIX,
+  SHA256_HEX_RE,
 } from "../attachments.js";
 import { db, isPgError, PG_UNIQUE_VIOLATION } from "../database.js";
 import { authenticate } from "../middleware/auth.js";
@@ -43,7 +44,7 @@ const idParams = {
 // a message of a chat they are in (and have not cleared), or it is the
 // photo of a group they are in.
 const CAN_READ = `
-  SELECT a.size
+  SELECT a.size, a.sha256
   FROM attachments a
   LEFT JOIN messages m ON m.id = a.message_id
   WHERE a.id = $1
@@ -67,21 +68,24 @@ const CAN_READ = `
 const ID_TAKEN = "An attachment with this id already exists";
 const OVER_QUOTA = "You have uploaded too much today, try again tomorrow";
 const TOO_LARGE = "The file is too large";
+const HASH_MISMATCH = "The file arrived damaged, send it again";
 
 class TooLarge extends Error {}
 
-// Passes at most `max` bytes through, counting them.
+// Passes at most `max` bytes through, counting and hashing them.
 function byteLimit(max: number) {
   let total = 0;
+  const hash = crypto.createHash("sha256");
 
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       total += chunk.length;
+      hash.update(chunk);
       callback(total > max ? new TooLarge() : null, chunk);
     },
   });
 
-  return { counter, size: () => total };
+  return { counter, size: () => total, sha256: () => hash.digest() };
 }
 
 export default async function attachmentsRoutes(server: FastifyInstance) {
@@ -103,6 +107,14 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
 
       if (!body || typeof body.pipe !== "function") {
         return reply.status(415).send({ error: "Send the file as application/octet-stream" });
+      }
+
+      // hex(SHA-256) of the file, sent by apps that put it in the message
+      // too: a file that arrives otherwise is refused, not stored.
+      const expected = request.headers["x-content-sha256"];
+
+      if (expected !== undefined && (typeof expected !== "string" || !SHA256_HEX_RE.test(expected))) {
+        return reply.status(400).send({ error: "X-Content-SHA256 must be 64 lowercase hex digits" });
       }
 
       const declared = Number(request.headers["content-length"] ?? NaN);
@@ -141,6 +153,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       }
 
       const size = limit.size();
+      const sha256 = limit.sha256();
       let saved;
 
       try {
@@ -149,7 +162,12 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
           return reply.status(415).send({ error: "Send the file as application/octet-stream" });
         }
 
-        saved = await insertWithinQuota(id, request.user.id, size);
+        if (expected !== undefined && sha256.toString("hex") !== expected) {
+          await unlink(part).catch(() => {});
+          return reply.status(400).send({ error: HASH_MISMATCH });
+        }
+
+        saved = await insertWithinQuota(id, request.user.id, size, sha256);
       } catch (error) {
         await unlink(part).catch(() => {});
 
@@ -173,7 +191,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
         throw error;
       }
 
-      return reply.status(201).send({ id, size });
+      return reply.status(201).send({ id, size, sha256: sha256.toString("hex") });
     },
   );
 
@@ -205,6 +223,8 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       }
 
       const size = readable.rows[0].size as number;
+      // The same bytes, so the same hash (none for older files).
+      const sha256 = readable.rows[0].sha256 as Buffer | null;
 
       if (!(await hasRoomFor(size))) {
         return reply.status(507).send({ error: "The server is out of space, try later" });
@@ -212,7 +232,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
 
       try {
         // Copies count towards the quota too: each is a file on disk.
-        if (!(await insertWithinQuota(target, request.user.id, size))) {
+        if (!(await insertWithinQuota(target, request.user.id, size, sha256))) {
           return reply.status(429).send({ error: OVER_QUOTA });
         }
       } catch (error) {
@@ -232,7 +252,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
         throw error;
       }
 
-      return reply.status(201).send({ id: target, size });
+      return reply.status(201).send({ id: target, size, ...(sha256 ? { sha256: sha256.toString("hex") } : {}) });
     },
   );
 

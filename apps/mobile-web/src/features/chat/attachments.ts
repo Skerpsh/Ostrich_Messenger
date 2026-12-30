@@ -1,5 +1,11 @@
 import * as api from "@/api/api";
-import { decryptAttachment, encryptAttachment, newMessageId } from "@/crypto/crypto";
+import {
+  attachmentHash,
+  decryptAttachment,
+  encryptAttachment,
+  matchesAttachmentHash,
+  newMessageId,
+} from "@/crypto/crypto";
 import { downloadSealed, uploadSealed } from "@/platform/files";
 import type { Attachment } from "./payload";
 
@@ -47,12 +53,14 @@ export async function uploadAttachment(
 
   const id = newMessageId();
   const { key, sealed } = encryptAttachment(file.bytes);
+  const hash = attachmentHash(sealed);
 
-  await uploadSealed(token, id, sealed, onProgress);
+  await uploadSealed(token, id, sealed, hash, onProgress);
 
   return {
     id,
     key,
+    hash,
     name: file.name,
     mime: file.mime,
     size: file.bytes.length,
@@ -60,6 +68,23 @@ export async function uploadAttachment(
     ...(file.duration !== undefined ? { duration: file.duration } : {}),
     ...(file.waveform ? { waveform: file.waveform } : {}),
   };
+}
+
+// A downloaded file that is not the one its message names.
+export class ChangedFileError extends Error {
+  constructor() {
+    super("This file is not the one that was sent, so it was not opened");
+  }
+}
+
+// Checks a downloaded file against the hash its message carries (none in
+// older messages), then decrypts it.
+export function openSealed(sealed: Uint8Array, attachment: Pick<Attachment, "key" | "hash">) {
+  if (!matchesAttachmentHash(sealed, attachment.hash)) {
+    throw new ChangedFileError();
+  }
+
+  return decryptAttachment(sealed, attachment.key);
 }
 
 // Decrypted files, kept in memory for a while (pictures in a chat are
@@ -71,9 +96,7 @@ export function loadAttachment(token: string, attachment: Attachment): Promise<U
   let bytes = loaded.get(attachment.id);
 
   if (!bytes) {
-    bytes = downloadSealed(token, attachment.id).then((sealed) =>
-      decryptAttachment(sealed, attachment.key),
-    );
+    bytes = downloadSealed(token, attachment.id).then((sealed) => openSealed(sealed, attachment));
     bytes.catch(() => loaded.delete(attachment.id));
     loaded.set(attachment.id, bytes);
 
