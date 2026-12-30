@@ -68,6 +68,11 @@ Rust. Its licence for desktop apps is either the royalty-free licence (free,
 asks for an attribution such as an "About" entry) or GPLv3; Ostrich is MIT,
 so the royalty-free licence fits.
 
+**Licence choice (open until the first release):** the desktop app uses
+Slint under its royalty-free licence, with a "Made with Slint" note in
+About. The repository stays MIT. It can still change to GPLv3, or another
+toolkit, before anything is released.
+
 Other crates on the desktop side: `tray-icon` only if Slint's tray falls
 short, `notify-rust` (notifications on both systems), `keyring` (Windows
 Credential Manager, Secret Service), `cpal` and `opus` (voice messages),
