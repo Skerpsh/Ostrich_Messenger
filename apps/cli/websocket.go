@@ -52,7 +52,7 @@ type WSMessage struct {
 // open the user is shown as online to their contacts.
 func connectWebSocket(token string) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{
-		Proxy:            http.ProxyFromEnvironment,
+		Proxy:            networkProxy,
 		HandshakeTimeout: wsHandshakeTimeout,
 	}
 

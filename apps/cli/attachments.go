@@ -28,7 +28,7 @@ const (
 	attachmentTimeout = 5 * time.Minute
 )
 
-var attachmentClient = &http.Client{Timeout: attachmentTimeout}
+var attachmentClient = &http.Client{Timeout: attachmentTimeout, Transport: transport}
 
 func attachmentURL(id string) string {
 	return serverURL + "/api/attachments/" + url.PathEscape(id)

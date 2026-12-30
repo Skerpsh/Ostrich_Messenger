@@ -16,6 +16,8 @@ Usage: ostrich [--version | --help]
 Environment:
   OSTRICH_SERVER=URL           use another server
   OSTRICH_NO_UPDATE_CHECK=1    do not look for new releases
+  OSTRICH_TOR=1                connect through Tor (127.0.0.1:9050)
+  OSTRICH_TOR=HOST:PORT        through another Tor SOCKS port, e.g. 127.0.0.1:9150
 `
 
 func main() {
@@ -31,6 +33,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "ostrich: unknown argument %q\n\n%s", arg, usage)
 			os.Exit(2)
 		}
+	}
+
+	if torProxyErr != nil {
+		fmt.Fprintln(os.Stderr, "ostrich:", torProxyErr)
+		os.Exit(2)
 	}
 
 	zone.NewGlobal()
