@@ -1,6 +1,7 @@
 import { mkdir, readdir, stat, statfs, unlink } from "node:fs/promises";
 import path from "node:path";
 import { db, withTransaction } from "./database.js";
+import { BlobStore, diskStore, s3SettingsFromEnv, s3Store } from "./storage.js";
 
 // Where the encrypted files of messages are kept (see
 // migrations/004_attachments.sql).
@@ -69,11 +70,31 @@ export function attachmentPath(id: string) {
   return path.join(ATTACHMENTS_DIR, id.toLowerCase());
 }
 
+// Where files are kept (storage.ts): the disk, or object storage when
+// S3_BUCKET is set.
+let current: BlobStore | null = null;
+
+export function attachmentStore(): BlobStore {
+  if (!current) {
+    const disk = diskStore(ATTACHMENTS_DIR, attachmentPath, PART_SUFFIX);
+    const s3 = s3SettingsFromEnv();
+    current = s3 ? s3Store(s3, disk) : disk;
+  }
+
+  return current;
+}
+
+// For tests.
+export function useAttachmentStore(store: BlobStore | null) {
+  current = store;
+}
+
 export async function ensureAttachmentsDir() {
   await mkdir(ATTACHMENTS_DIR, { recursive: true, mode: 0o700 });
 }
 
-// Whether there is room for a file of `size` bytes.
+// Whether there is room for a file of `size` bytes (on the disk, where
+// each file is written first, also with object storage).
 export async function hasRoomFor(size: number) {
   const disk = await statfs(ATTACHMENTS_DIR);
 
@@ -94,8 +115,10 @@ export async function cleanupAttachments() {
     `,
   );
 
+  const store = attachmentStore();
+
   for (const { id } of expired.rows) {
-    await unlink(attachmentPath(id)).catch(() => {});
+    await store.remove(id);
   }
 
   const names = await readdir(ATTACHMENTS_DIR);
@@ -118,6 +141,19 @@ export async function cleanupAttachments() {
       }
 
       await removeIfOld(path.join(ATTACHMENTS_DIR, name));
+    }
+  }
+
+  // Object storage: files without a row (their message was deleted).
+  if (store.listOlder) {
+    for await (const batch of store.listOlder(new Date(Date.now() - ORPHAN_MIN_AGE_MS))) {
+      const valid = batch.filter((id) => UUID_RE.test(id));
+      const known = await db.query("SELECT id FROM attachments WHERE id = ANY($1::uuid[])", [valid]);
+      const ids = new Set(known.rows.map((row) => String(row.id).toLowerCase()));
+
+      for (const id of valid.filter((id) => !ids.has(id.toLowerCase()))) {
+        await store.remove(id);
+      }
     }
   }
 }
