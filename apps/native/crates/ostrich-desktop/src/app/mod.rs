@@ -1,6 +1,7 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod drafts;
 mod files;
 mod groups;
 mod settings;
@@ -87,6 +88,9 @@ struct State {
     /// The message the next one answers, and the one being forwarded.
     replying: Option<String>,
     forwarding: Option<String>,
+    /// Unsent text per chat, and a counter to save it once typing pauses.
+    drafts: HashMap<String, String>,
+    drafts_generation: u64,
 }
 
 impl State {
@@ -403,6 +407,7 @@ impl Controller {
     fn signed_in(&self) {
         let Some(acc) = self.client() else { return };
         self.state.lock().unwrap().known = self.load_known(&acc.user_id);
+        self.load_drafts(&acc.user_id);
         self.load_privacy();
         let c = self.clone();
         self.rt.spawn(async move {
@@ -505,6 +510,7 @@ impl Controller {
         let _ = self.lock().turn_off();
         let _ = self.store.remove(ostrich_core::lock::DURESS_KEY);
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
+        self.forget_drafts();
         self.stop_realtime();
         self.stop_audio();
         *self.state.lock().unwrap() = State::default();
@@ -579,7 +585,13 @@ impl Controller {
                 };
                 b.pinned.cmp(&a.pinned).then_with(|| at(b).cmp(&at(a)))
             });
-            let items: Vec<ChatItem> = chats.iter().map(|c| view::chat_item(&me, c)).collect();
+            let items: Vec<ChatItem> = chats
+                .iter()
+                .map(|c| {
+                    let draft = s.drafts.get(&c.id).filter(|_| s.open.as_ref() != Some(&c.id));
+                    view::chat_item(&me, c, draft.map(String::as_str))
+                })
+                .collect();
             let total: u32 = chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
             (items, total)
         };
@@ -649,11 +661,12 @@ impl Controller {
             self.check_group(&id);
         }
         let idc = id.clone();
+        let draft = self.draft_of(&id);
         self.ui(move |w| {
             w.global::<Groups>().set_overlay("".into());
             w.set_selected_chat(idc.into());
             w.set_editing("".into());
-            w.set_draft("".into());
+            w.set_draft(draft.into());
             w.set_messages(ModelRc::default());
         });
         let Some(acc) = self.client() else { return };
@@ -819,6 +832,7 @@ impl Controller {
             g.set_safety_code(safety.into());
             g.set_peer(peer.into());
         });
+        self.render_pinned();
     }
 
     fn render_messages(&self, scroll: bool) {
@@ -950,7 +964,7 @@ impl Controller {
                 Ok(c) => c,
                 Err(e) => return w.set_status(e.into()),
             };
-            w.set_draft("".into());
+            w.set_draft(self.draft_of(&chat.id).into());
             w.set_editing("".into());
             self.state.lock().unwrap().editing = None;
             let group = chat.kind == "group";
@@ -975,6 +989,7 @@ impl Controller {
         }
 
         w.set_draft("".into());
+        self.drop_draft(&chat.id);
         let reply_to = self.state.lock().unwrap().replying.take();
         w.global::<crate::Talk>().set_replying("".into());
         if has_files {
@@ -1152,6 +1167,8 @@ impl Controller {
                 }
             }
             "Reply" => self.reply_to(&id),
+            "Pin" => self.pin(Some(id)),
+            "Unpin" => self.pin(None),
             "Forward" => self.choose_forward(&id),
             other => {
                 if let Some(emoji) = other.strip_prefix("React:") {
@@ -1170,14 +1187,21 @@ impl Controller {
     }
 
     fn cancel_edit(&self) {
-        self.state.lock().unwrap().editing = None;
-        self.ui(|w| {
+        let draft = {
+            let mut s = self.state.lock().unwrap();
+            s.editing = None;
+            s.open.as_ref().and_then(|o| s.drafts.get(o).cloned()).unwrap_or_default()
+        };
+        self.ui(move |w| {
             w.set_editing("".into());
-            w.set_draft("".into());
+            w.set_draft(draft.into());
         });
     }
 
     fn typed(&self) {
+        if let Some(w) = self.window.upgrade() {
+            self.keep_draft(w.get_draft().to_string());
+        }
         let s = self.state.lock().unwrap();
         if let (Some(tx), Some(open)) = (&s.realtime, &s.open) {
             let _ = tx.send(Command::Typing(open.clone()));
@@ -1294,7 +1318,20 @@ impl Controller {
                 }
             }
             Event::MessageUpdated { message, .. } => self.upsert(*message),
-            Event::MessageDeleted { message_id, .. } => self.remove_message(&message_id),
+            Event::MessageDeleted { chat_id, message_id } => {
+                let pinned = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .chats
+                    .iter()
+                    .any(|c| c.id == chat_id && c.pinned_message.as_ref().is_some_and(|m| m.id == message_id));
+                if pinned {
+                    self.set_pinned(&chat_id, None);
+                }
+                self.remove_message(&message_id)
+            }
+            Event::PinnedMessage { chat_id, message } => self.set_pinned(&chat_id, message),
             Event::Read {
                 chat_id,
                 last_read_at,

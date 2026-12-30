@@ -492,6 +492,19 @@ impl Client {
         Ok(r.reactions)
     }
 
+    /// Pins a message at the top of the chat for its members (`None` unpins);
+    /// the pinned message, as the chat list gives it.
+    pub async fn set_pinned_message(&self, chat_id: &str, message_id: Option<&str>) -> Result<Option<LastMessage>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default)]
+            message: Option<LastMessage>,
+        }
+        let path = format!("/api/chats/{}/pinned-message", path_escape(chat_id));
+        let r: R = self.request(Method::PUT, &path, Some(&json!({ "message_id": message_id }))).await?;
+        Ok(r.message)
+    }
+
     /// Marks the chat read up to and including the message.
     pub async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<()> {
         self.post::<Value>(

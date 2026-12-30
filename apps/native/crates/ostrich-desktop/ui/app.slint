@@ -31,6 +31,8 @@ export struct ChatItem {
     unread: int,
     online: bool,
     group: bool,
+    // The preview is unsent text.
+    draft: bool,
 }
 
 // A file of a message.
@@ -134,6 +136,11 @@ export global Talk {
     in property <[ChatChoice]> targets;
     callback cancel-reply();
     callback forward-to(string);
+    // The open chat's pinned message, and whether this account may pin.
+    in property <string> pinned-id;
+    in property <string> pinned-text;
+    in property <bool> can-pin;
+    callback unpin();
 }
 
 // Settings: privacy, the app lock with its wipe and duress PINs, the account.
@@ -441,7 +448,7 @@ component ChatRow inherits Rectangle {
     height: 64px;
     background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
     accessible-role: list-item;
-    accessible-label: chat.title + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + chat.preview;
+    accessible-label: chat.title + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + (chat.draft ? "Draft: " : "") + chat.preview;
     accessible-action-default => { root.clicked(); }
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -491,6 +498,10 @@ component ChatRow inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 6px;
+                if chat.draft: Text {
+                    text: "Draft:";
+                    color: Theme.danger;
+                }
                 Text {
                     text: chat.preview;
                     color: Theme.muted;
@@ -696,6 +707,10 @@ component Bubble inherits HorizontalLayout {
                 MenuItem {
                     title: "Copy";
                     activated => { root.action("Copy", message.id); }
+                }
+                if Talk.can-pin && message.status != "sending" && message.status != "failed": MenuItem {
+                    title: Talk.pinned-id == message.id ? "Unpin" : "Pin";
+                    activated => { root.action(Talk.pinned-id == message.id ? "Unpin" : "Pin", message.id); }
                 }
                 if message.editable: MenuItem {
                     title: "Edit";
@@ -1433,6 +1448,41 @@ component ChatScreen inherits Rectangle {
                                 font-size: 12px;
                             }
                         }
+                    }
+                }
+            }
+            if Talk.pinned-id != "": Rectangle {
+                background: Theme.panel;
+                accessible-role: text;
+                accessible-label: "Pinned message: " + Talk.pinned-text;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        background: Theme.accent;
+                        border-radius: 1.5px;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Pinned message";
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: Talk.pinned-text;
+                            color: Theme.text-soft;
+                            overflow: elide;
+                        }
+                    }
+                    if Talk.can-pin: LinkButton {
+                        text: "Unpin";
+                        clicked => { Talk.unpin(); }
                     }
                 }
             }

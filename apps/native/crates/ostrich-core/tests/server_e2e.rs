@@ -164,6 +164,24 @@ async fn two_accounts_talk_end_to_end() {
             break;
         }
     }
+    // Pinned for both, then unpinned.
+    let pinned = b.set_pinned_message(&chat.id, Some(&id)).await.unwrap().unwrap();
+    assert_eq!(pinned.id, id);
+    let listed = a.chats().await.unwrap().into_iter().find(|c| c.id == chat.id).unwrap();
+    assert_eq!(listed.pinned_message.map(|m| m.id), Some(id.clone()));
+    loop {
+        if let Some(Event::PinnedMessage { message, .. }) = ws.next_event().await {
+            assert_eq!(message.map(|m| m.id), Some(id.clone()));
+            break;
+        }
+    }
+    assert!(b.set_pinned_message(&chat.id, None).await.unwrap().is_none());
+    loop {
+        if let Some(Event::PinnedMessage { message, .. }) = ws.next_event().await {
+            assert!(message.is_none());
+            break;
+        }
+    }
     a.delete_message(&chat.id, &id).await.unwrap();
     loop {
         if let Some(Event::MessageDeleted { message_id, .. }) = ws.next_event().await {

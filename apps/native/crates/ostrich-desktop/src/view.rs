@@ -1,7 +1,7 @@
 //! What the window shows of chats and messages: decrypted here, never by the
 //! server.
 
-use ostrich_core::api::{Chat, Message};
+use ostrich_core::api::{Chat, LastMessage, Message};
 use ostrich_core::crypto::{self, Decrypted};
 use std::collections::{BTreeMap, HashMap};
 
@@ -101,6 +101,12 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
     } else {
         String::new()
     };
+    format!("{prefix}{}", summary(me, chat, last))
+}
+
+/// A message in one line: its text, or what it holds.
+pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
+    let own = last.sender_id == me.id;
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
             let p = payload::decode_payload(&plain);
@@ -112,10 +118,10 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
             } else {
                 files
             };
-            format!("{prefix}{}", shown.lines().next().unwrap_or_default())
+            shown.lines().next().unwrap_or_default().to_owned()
         }
-        Decrypted::Plain(text) => format!("{prefix}[not encrypted] {text}"),
-        Decrypted::Failed => format!("{prefix}{}", crypto::UNREADABLE),
+        Decrypted::Plain(text) => format!("[not encrypted] {text}"),
+        Decrypted::Failed => crypto::UNREADABLE.to_owned(),
     }
 }
 
@@ -133,11 +139,16 @@ pub fn chat_title(me: &Me, chat: &Chat) -> String {
     }
 }
 
-pub fn chat_item(me: &Me, chat: &Chat) -> ChatItem {
+/// `draft`: unsent text, shown in place of the last message.
+pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
     ChatItem {
         id: chat.id.clone().into(),
         title: chat_title(me, chat).into(),
-        preview: preview(me, chat).into(),
+        preview: draft
+            .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_else(|| preview(me, chat))
+            .into(),
+        draft: draft.is_some(),
         time: chat
             .last_message
             .as_ref()

@@ -15,6 +15,59 @@ impl Controller {
         t.on_cancel_reply(move || c.cancel_reply());
         let c = self.clone();
         t.on_forward_to(move |id| c.forward_to(id.to_string()));
+        let c = self.clone();
+        t.on_unpin(move || c.pin(None));
+    }
+
+    /// The bar with the open chat's pinned message, and whether this account
+    /// may pin (in groups only admins do).
+    pub(super) fn render_pinned(&self) {
+        let (id, text, can) = {
+            let s = self.state.lock().unwrap();
+            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+            let can = !chat.blocked && !chat.blocked_by_me && (chat.kind != "group" || matches!(chat.role.as_str(), "owner" | "admin"));
+            match &chat.pinned_message {
+                Some(m) => (m.id.clone(), view::summary(&me, chat, m), can),
+                None => (String::new(), String::new(), can),
+            }
+        };
+        self.ui(move |w| {
+            let t = w.global::<Talk>();
+            t.set_pinned_id(id.into());
+            t.set_pinned_text(text.into());
+            t.set_can_pin(can);
+        });
+    }
+
+    /// Pins a message of the open chat for its members, or unpins (`None`).
+    pub(super) fn pin(&self, id: Option<String>) {
+        let (Some(acc), Some(chat)) = (self.client(), self.state.lock().unwrap().open.clone()) else {
+            return;
+        };
+        let c = self.clone();
+        self.rt.spawn(async move {
+            match acc.client.set_pinned_message(&chat, id.as_deref()).await {
+                Ok(message) => c.set_pinned(&chat, message),
+                Err(e) => {
+                    let t = error_text(&e);
+                    c.ui(move |w| w.set_status(t.into()));
+                }
+            }
+        });
+    }
+
+    /// The pinned message of a chat changed (here or on the server).
+    pub(super) fn set_pinned(&self, chat_id: &str, message: Option<ostrich_core::api::LastMessage>) {
+        let open = {
+            let mut s = self.state.lock().unwrap();
+            if let Some(chat) = s.chats.iter_mut().find(|c| c.id == chat_id) {
+                chat.pinned_message = message;
+            }
+            s.open.as_deref() == Some(chat_id)
+        };
+        if open {
+            self.render_pinned();
+        }
     }
 
     pub(super) fn reply_to(&self, id: &str) {

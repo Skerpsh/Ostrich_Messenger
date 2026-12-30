@@ -59,6 +59,11 @@ pub enum Event {
         online: bool,
         last_seen_at: Option<String>,
     },
+    /// The message pinned at the top of the chat changed (`None`: unpinned).
+    PinnedMessage {
+        chat_id: String,
+        message: Option<crate::api::LastMessage>,
+    },
     ChatsChanged,
     ChatDeleted {
         chat_id: String,
@@ -81,8 +86,9 @@ struct Raw {
     kind: String,
     #[serde(rename = "chatId", default)]
     chat_id: String,
+    /// A message, or the pinned message's summary: read by the event's kind.
     #[serde(default)]
-    message: Option<Message>,
+    message: Option<Value>,
     #[serde(rename = "messageId", default)]
     message_id: String,
     #[serde(default)]
@@ -106,7 +112,7 @@ pub fn parse_event(text: &str) -> Option<Event> {
     Some(match raw.kind.as_str() {
         "joined" => Event::Joined { chat_id: raw.chat_id },
         "message" | "message_updated" => {
-            let Some(message) = raw.message else {
+            let Some(message) = raw.message.and_then(|m| serde_json::from_value::<Message>(m).ok()) else {
                 return Some(Event::Other {
                     kind: raw.kind,
                     raw: value,
@@ -151,6 +157,10 @@ pub fn parse_event(text: &str) -> Option<Event> {
             user_id: raw.user_id,
             online: raw.online,
             last_seen_at: raw.last_seen_at,
+        },
+        "pinned_message" => Event::PinnedMessage {
+            chat_id: raw.chat_id,
+            message: raw.message.and_then(|m| serde_json::from_value(m).ok()),
         },
         "chats_changed" => Event::ChatsChanged,
         "chat_deleted" => Event::ChatDeleted { chat_id: raw.chat_id },
