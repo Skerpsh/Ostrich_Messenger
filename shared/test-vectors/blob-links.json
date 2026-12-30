@@ -1,0 +1,10 @@
+{
+  "comment": "Download links (apps/server/src/blob-links.ts): signature = base64url(Ed25519(seed, \"ostrich/v1 blob link\" 0 id 0 expires)). Checked by apps/server/test/blob-links.test.ts; for whoever checks links with the public key alone (volunteer nests).",
+  "seed": "o8Hy5NW2l4gSIzRFVmd4iZqrvM3e7/ABEiM0RVZneIk=",
+  "public_key": "13tUHzLB5xuoAWggjCWqKFJgrG/OZtIalnUyaLJ+0AI=",
+  "id": "6f2b4ad0-8a3e-4c51-9d7b-1e2f3a4b5c6d",
+  "expires": 1798675200,
+  "message_hex": "6f7374726963682f763120626c6f62206c696e6b0036663262346164302d386133652d346335312d396437622d3165326633613462356336640031373938363735323030",
+  "signature": "5gXOFowyQ6UoQiv0pdkcE9lATv-SByCZ-WUeSACIUfFBrSpeFmfOGAwHsMObfk3SNzuV7qYCQYlLv0Nl3QRBDA",
+  "path": "/api/blobs/6f2b4ad0-8a3e-4c51-9d7b-1e2f3a4b5c6d?e=1798675200&s=5gXOFowyQ6UoQiv0pdkcE9lATv-SByCZ-WUeSACIUfFBrSpeFmfOGAwHsMObfk3SNzuV7qYCQYlLv0Nl3QRBDA"
+}

@@ -431,3 +431,61 @@ test("attachments: the hash of each file is kept, and a file that arrives otherw
     }
   }
 });
+
+test("attachments: a short-lived link downloads the file without the session", options, async () => {
+  await ensureAttachmentsDir();
+  const owner = await user();
+  const stranger = await user();
+  const server = Fastify();
+  await server.register(attachmentsRoutes);
+  const as = async (account: string) => ({ authorization: `Bearer ${await createSession(account, "test")}` });
+
+  const id = crypto.randomUUID();
+  const sealed = crypto.randomBytes(500);
+  const hash = crypto.createHash("sha256").update(sealed).digest("hex");
+
+  try {
+    const uploaded = await server.inject({
+      method: "PUT",
+      url: `/api/attachments/${id}`,
+      headers: { ...(await as(owner)), "content-type": "application/octet-stream" },
+      payload: sealed,
+    });
+    assert.equal(uploaded.statusCode, 201, uploaded.body);
+
+    // Only for someone who may read it.
+    const refused = await server.inject({ url: `/api/attachments/${id}/link`, headers: await as(stranger) });
+    assert.equal(refused.statusCode, 404);
+
+    const link = await server.inject({ url: `/api/attachments/${id}/link`, headers: await as(owner) });
+    assert.equal(link.statusCode, 200, link.body);
+    const { url, expires_at } = link.json();
+    assert.match(url, new RegExp(`^/api/blobs/${id}\\?e=\\d+&s=[A-Za-z0-9_-]{86}$`));
+    assert.ok(Date.parse(expires_at) > Date.now());
+    assert.ok(!url.includes(owner));
+
+    // No session needed.
+    const file = await server.inject({ url });
+    assert.equal(file.statusCode, 200, file.body);
+    assert.deepEqual(file.rawPayload, sealed);
+    assert.equal(file.headers["x-content-sha256"], hash);
+    assert.equal(file.headers["cache-control"], "private, no-store");
+
+    // Changed in any way, it stops working.
+    const [path, query] = url.split("?");
+    const params = new URLSearchParams(query);
+    const later = `${path}?e=${Number(params.get("e")) + 60}&s=${params.get("s")}`;
+    assert.equal((await server.inject({ url: later })).statusCode, 403);
+    const elsewhere = url.replace(id, crypto.randomUUID());
+    assert.equal((await server.inject({ url: elsewhere })).statusCode, 403);
+    assert.equal((await server.inject({ url: path })).statusCode, 400);
+
+    // The key that checks links.
+    const key = await server.inject({ url: "/api/blobs/key" });
+    assert.equal(key.statusCode, 200);
+    assert.equal(Buffer.from(key.json().key, "base64").length, 32);
+  } finally {
+    await server.close();
+    await unlink(attachmentPath(id)).catch(() => {});
+  }
+});

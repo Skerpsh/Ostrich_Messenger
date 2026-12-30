@@ -65,8 +65,9 @@ export function uploadSealed(
   });
 }
 
-export function downloadSealed(token: string, id: string) {
-  return getAttachmentBytes(token, id);
+// link: a full URL that needs no session (see features/chat/attachments.ts).
+export function downloadSealed(token: string, id: string, link?: string) {
+  return getAttachmentBytes(token, id, link);
 }
 
 // A picture to show, from memory (released with the page).
