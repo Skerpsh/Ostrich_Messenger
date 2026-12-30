@@ -406,7 +406,9 @@ export default async function messagesRoutes(server: FastifyInstance) {
           type: "object",
           required: ["emoji"],
           properties: {
-            emoji: { anyOf: [{ type: "string", maxLength: 32 }, { type: "null" }] },
+            // null first: with Fastify's type coercion a string branch
+            // first would turn null into "" and refuse the removal.
+            emoji: { anyOf: [{ type: "null" }, { type: "string", maxLength: 32 }] },
           },
         },
       },
