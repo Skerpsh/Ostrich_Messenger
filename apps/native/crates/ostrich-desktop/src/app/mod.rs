@@ -3,6 +3,7 @@
 
 mod cache;
 mod devices;
+mod disappear;
 mod drafts;
 mod files;
 mod groups;
@@ -116,6 +117,15 @@ struct State {
     letters_generation: u64,
     /// The seal for the message being sent.
     seal: Option<letters::Seal>,
+    /// "If I disappear": as last seen, when "I'm here" was last said, the
+    /// warning sent before the user came back, the banner closed, and the
+    /// message being written (with the chats it can go to).
+    disappear: Option<ostrich_core::disappear::DisappearStatus>,
+    alive_at: u64,
+    came_back: u8,
+    banner_closed: String,
+    left: Option<disappear::LeftDraft>,
+    left_targets: Vec<String>,
 }
 
 impl State {
@@ -269,6 +279,7 @@ impl Controller {
         self.wire_devices(w);
         self.wire_recovery(w);
         self.wire_letters(w);
+        self.wire_disappear(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -456,6 +467,9 @@ impl Controller {
             self.render_chats();
         }
         self.load_privacy();
+        // Opened: "I'm here" (the days of "If I disappear" start again).
+        self.state.lock().unwrap().alive_at = 0;
+        self.alive();
         let c = self.clone();
         self.rt.spawn(async move {
             let _ = acc.client.set_signing_key(&acc.private_key).await;
@@ -578,6 +592,7 @@ impl Controller {
             w.set_messages(ModelRc::default());
             w.set_selected_chat("".into());
             w.set_registering(false);
+            w.global::<crate::Disappear>().set_banner("".into());
             w.set_screen("login".into());
         });
     }
@@ -696,6 +711,7 @@ impl Controller {
     }
 
     fn open_chat(&self, id: String) {
+        self.alive();
         let previous = {
             let mut s = self.state.lock().unwrap();
             let previous = s.open.replace(id.clone());
@@ -1010,6 +1026,7 @@ impl Controller {
     }
 
     fn send(&self) {
+        self.alive();
         let Some(w) = self.window.upgrade() else { return };
         let text = w.get_draft().to_string();
         let text = text.trim_end_matches(['\n', '\r']).to_owned();
@@ -1489,6 +1506,7 @@ impl Controller {
                 self.reload_chats().await
             }
             Event::ChatsChanged => self.reload_chats().await,
+            Event::Disappear => self.load_disappear(),
             _ => {}
         }
     }

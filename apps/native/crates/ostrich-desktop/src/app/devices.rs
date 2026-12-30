@@ -169,9 +169,14 @@ impl Controller {
 
     pub(super) fn load_sessions(&self) {
         let Some(acc) = self.client() else { return };
+        // Opened with the duress PIN: this device as it is, the others made up.
+        let fake = self.fake();
         let c = self.clone();
         self.rt.spawn(async move {
-            match acc.client.sessions().await {
+            match acc.client.sessions().await.map(|list| match &fake {
+                Some(fake) => fake.sessions(&list),
+                None => list,
+            }) {
                 Ok(list) => {
                     let items: Vec<DeviceItem> = list
                         .iter()
@@ -197,6 +202,9 @@ impl Controller {
     }
 
     fn end_session(&self, id: String) {
+        if self.change_fake(|fake| fake.devices.retain(|d| d.id != id)).is_some() {
+            return self.load_sessions();
+        }
         let Some(acc) = self.client() else { return };
         let c = self.clone();
         self.rt.spawn(async move {

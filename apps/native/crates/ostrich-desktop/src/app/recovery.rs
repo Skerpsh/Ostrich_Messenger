@@ -3,6 +3,7 @@
 //! the guardians and logging in with what they give back (recovery_api in
 //! the core does the cryptography).
 
+use ostrich_core::fake::{FakePerson, FakeRecovery};
 use std::time::Duration;
 
 use ostrich_core::api::{ApiError, Client, ClientConfig};
@@ -42,7 +43,13 @@ impl Controller {
         let c = self.clone();
         r.on_save(move |id, threshold| c.save_guardians(id.to_string(), threshold.max(0) as usize));
         let c = self.clone();
-        r.on_remove(move || c.recovery_call(|acc| async move { acc.client.remove_recovery().await }));
+        r.on_remove(move || {
+            // Opened with the duress PIN: only the made-up guardians go.
+            if let Some(fake) = c.change_fake(|fake| fake.recovery = None) {
+                return c.show_recovery(fake.recovery_status());
+            }
+            c.recovery_call(|acc| async move { acc.client.remove_recovery().await })
+        });
         let c = self.clone();
         r.on_not_me(move |id| {
             let id = id.to_string();
@@ -68,8 +75,12 @@ impl Controller {
     // --- Settings: this account's guardians ---
 
     pub(super) fn load_recovery(&self) {
-        if self.state.lock().unwrap().duress {
-            return;
+        // Opened with the duress PIN: made-up guardians, no requests, no
+        // friends to help.
+        if let Some(fake) = self.fake() {
+            self.recovery_notice(String::new());
+            self.show_recovery(fake.recovery_status());
+            return self.show_friends(Vec::new());
         }
         let Some(acc) = self.client() else { return };
         self.recovery_notice(String::new());
@@ -122,11 +133,13 @@ impl Controller {
             .map(|s| s.guardians.into_iter().map(|g| g.id).collect())
             .unwrap_or_default();
         // The direct chats with a key: the people who can be guardians.
+        let shown = self.shown_filter();
         let candidates: Vec<ChatChoice> = {
             let s = self.state.lock().unwrap();
             s.chats
                 .iter()
                 .filter(|c| c.kind == "direct" && !c.public_key.is_empty() && !c.user_id.is_empty())
+                .filter(|c| shown.as_ref().is_none_or(|d| d.shows(&c.id)))
                 .map(|c| ChatChoice {
                     id: c.user_id.clone().into(),
                     title: format!("@{}", c.username).into(),
@@ -208,8 +221,37 @@ impl Controller {
                 })
                 .collect()
         };
-        self.recovery_call(move |acc| async move { acc.client.choose_guardians(&ostrich_id, &chosen, threshold).await });
         w.global::<Recovery>().set_ostrich_id("".into());
+        if self.shown_filter().is_some() {
+            // Opened with the duress PIN: only the made-up guardians change.
+            if ostrich_core::crypto::normalize_ostrich_id(&ostrich_id).is_none() {
+                return self.recovery_notice("An OstrichID has 20 letters and digits, like XXXX-XXXX-XXXX-XXXX-XXXX".into());
+            }
+            let guardians: Vec<FakePerson> = {
+                let s = self.state.lock().unwrap();
+                picked
+                    .iter()
+                    .filter_map(|id| s.chats.iter().find(|c| &c.user_id == id))
+                    .map(|c| FakePerson {
+                        id: c.user_id.clone(),
+                        username: c.username.clone(),
+                        ..Default::default()
+                    })
+                    .collect()
+            };
+            if let Some(fake) = self.change_fake(|fake| {
+                fake.recovery = Some(FakeRecovery {
+                    threshold,
+                    guardians,
+                    days_ago: 0,
+                })
+            }) {
+                self.recovery_notice(String::new());
+                self.show_recovery(fake.recovery_status());
+            }
+            return;
+        }
+        self.recovery_call(move |acc| async move { acc.client.choose_guardians(&ostrich_id, &chosen, threshold).await });
     }
 
     /// A change to the setup: shown as the server answers.
