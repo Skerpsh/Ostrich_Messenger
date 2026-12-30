@@ -1157,7 +1157,6 @@ impl Controller {
                 reply_to: reply_to.clone(),
                 mentions: mentions.clone(),
                 deliver_at: deliver_at.clone(),
-                ..Default::default()
             };
             let mut result = acc.client.send_message(&chat.id, &new(content)).await;
             if group && is_group_key_error(&result) {
