@@ -1,9 +1,11 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod cache;
 mod drafts;
 mod files;
 mod groups;
+mod search;
 mod settings;
 mod talk;
 mod voice;
@@ -91,6 +93,11 @@ struct State {
     /// Unsent text per chat, and a counter to save it once typing pauses.
     drafts: HashMap<String, String>,
     drafts_generation: u64,
+    /// Counts changes to the open chat, to save it once they settle.
+    cache_generation: u64,
+    /// The search, lower case, and a counter to search once typing pauses.
+    query: String,
+    search_generation: u64,
 }
 
 impl State {
@@ -239,6 +246,7 @@ impl Controller {
         self.wire_files(w);
         self.wire_voice(w);
         self.wire_talk(w);
+        self.wire_search(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -408,6 +416,20 @@ impl Controller {
         let Some(acc) = self.client() else { return };
         self.state.lock().unwrap().known = self.load_known(&acc.user_id);
         self.load_drafts(&acc.user_id);
+        // The chats as last seen, until the server answers (or without network).
+        let cached = self.cached_chats();
+        let shown = {
+            let mut s = self.state.lock().unwrap();
+            if s.chats.is_empty() && !cached.is_empty() {
+                s.chats = cached;
+                true
+            } else {
+                false
+            }
+        };
+        if shown {
+            self.render_chats();
+        }
         self.load_privacy();
         let c = self.clone();
         self.rt.spawn(async move {
@@ -511,6 +533,7 @@ impl Controller {
         let _ = self.store.remove(ostrich_core::lock::DURESS_KEY);
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.forget_drafts();
+        self.forget_cache();
         self.stop_realtime();
         self.stop_audio();
         *self.state.lock().unwrap() = State::default();
@@ -544,6 +567,7 @@ impl Controller {
         match acc.client.chats().await {
             Ok(chats) => {
                 let chats: Vec<Chat> = chats.into_iter().filter(|c| c.kind != "room").collect();
+                self.cache_chats(&chats);
                 let added = {
                     let mut s = self.state.lock().unwrap();
                     let mut added = false;
@@ -571,10 +595,14 @@ impl Controller {
 
     fn render_chats(&self) {
         let filter = self.shown_filter();
+        let query = self.query();
         let (items, total) = {
             let s = self.state.lock().unwrap();
             let Some(me) = s.me() else { return };
-            let shown = |c: &Chat| filter.as_ref().is_none_or(|d| d.shows(&c.id));
+            let shown = |c: &Chat| {
+                filter.as_ref().is_none_or(|d| d.shows(&c.id))
+                    && (query.is_empty() || view::chat_title(&me, c).to_lowercase().contains(&query))
+            };
             let mut chats: Vec<&Chat> = s.chats.iter().filter(|c| shown(c)).collect();
             chats.sort_by(|a, b| {
                 let at = |c: &Chat| {
@@ -592,7 +620,13 @@ impl Controller {
                     view::chat_item(&me, c, draft.map(String::as_str))
                 })
                 .collect();
-            let total: u32 = chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
+            // The badge counts every chat shown, whatever the search.
+            let total: u32 = s
+                .chats
+                .iter()
+                .filter(|c| filter.as_ref().is_none_or(|d| d.shows(&c.id)) && !c.muted)
+                .map(|c| c.unread_count)
+                .sum();
             (items, total)
         };
         if let Some(tray) = &self.tray {
@@ -617,6 +651,7 @@ impl Controller {
                 Ok(v) => {
                     c.reload_chats().await;
                     c.ui(|w| w.set_search("".into()));
+                    c.search(String::new());
                     if let Some(id) = v.pointer("/chat/id").and_then(|v| v.as_str()) {
                         c.show_in_duress(id);
                         c.render_chats();
@@ -670,6 +705,17 @@ impl Controller {
             w.set_draft(draft.into());
             w.set_messages(ModelRc::default());
         });
+        // What this device kept of the chat shows while the server answers.
+        let cached = self.cached_messages(&id);
+        if !cached.is_empty() {
+            {
+                let mut s = self.state.lock().unwrap();
+                if s.open.as_deref() == Some(&id) && s.messages.is_empty() {
+                    s.messages = cached;
+                }
+            }
+            self.render_messages(true);
+        }
         let Some(acc) = self.client() else { return };
         let c = self.clone();
         self.rt.spawn(async move {
@@ -837,6 +883,7 @@ impl Controller {
     }
 
     fn render_messages(&self, scroll: bool) {
+        self.cache_open_chat_soon();
         // Built on the window's thread: the rows hold pictures and models.
         let state = self.state.clone();
         let c = self.clone();
@@ -1321,12 +1368,20 @@ impl Controller {
                         notify(&title.unwrap_or_else(|| "Ostrich".into()));
                     }
                 }
+                if !open {
+                    self.cache_message(&chat_id, (*message).clone());
+                }
                 self.upsert(*message);
                 if open && !own {
                     self.mark_read(&chat_id).await;
                 }
             }
-            Event::MessageUpdated { message, .. } => self.upsert(*message),
+            Event::MessageUpdated { chat_id, message } => {
+                if self.state.lock().unwrap().open.as_deref() != Some(&chat_id) {
+                    self.cache_message(&chat_id, (*message).clone());
+                }
+                self.upsert(*message)
+            }
             Event::MessageDeleted { chat_id, message_id } => {
                 let pinned = self
                     .state
@@ -1337,6 +1392,9 @@ impl Controller {
                     .any(|c| c.id == chat_id && c.pinned_message.as_ref().is_some_and(|m| m.id == message_id));
                 if pinned {
                     self.set_pinned(&chat_id, None);
+                }
+                if self.state.lock().unwrap().open.as_deref() != Some(&chat_id) {
+                    self.uncache_message(&chat_id, &message_id);
                 }
                 self.remove_message(&message_id)
             }
@@ -1382,7 +1440,11 @@ impl Controller {
                 message_id,
                 reactions,
             } => self.set_reactions(&chat_id, &message_id, reactions),
-            Event::ChatsChanged | Event::ChatDeleted { .. } => self.reload_chats().await,
+            Event::ChatDeleted { chat_id } => {
+                self.forget_cached_chat(&chat_id);
+                self.reload_chats().await
+            }
+            Event::ChatsChanged => self.reload_chats().await,
             _ => {}
         }
     }

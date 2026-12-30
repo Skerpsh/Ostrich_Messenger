@@ -114,7 +114,7 @@ pub struct Session {
     pub new_ostrich_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastMessage {
     pub id: String,
     pub sender_id: String,
@@ -126,7 +126,7 @@ pub struct LastMessage {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
     pub id: String,
     #[serde(rename = "type")]
@@ -196,7 +196,7 @@ pub struct Reaction {
     pub user_id: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyPreview {
     pub id: String,
     pub sender_id: String,
@@ -206,7 +206,7 @@ pub struct ReplyPreview {
     pub content: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
