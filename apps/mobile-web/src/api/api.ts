@@ -1185,14 +1185,26 @@ export function copyAttachment(token: string, id: string, newId: string) {
   return request<unknown>("POST", `${attachmentPath(id)}/copy`, { token, body: { id: newId } });
 }
 
-// Downloads an encrypted file (web).
-export async function getAttachmentBytes(token: string, id: string): Promise<Uint8Array> {
+export const ATTACHMENT_NOT_FOUND = "Attachment not found";
+
+// A link that downloads a file for a few minutes without the session (the
+// server's blob-links.ts): its path under API_URL.
+export async function getAttachmentLink(token: string, id: string) {
+  return request<{ url: string; expires_at: string }>("GET", `${attachmentPath(id)}/link`, { token });
+}
+
+// Downloads an encrypted file (web): through `link` (a full URL from
+// getAttachmentLink, which needs no session) or else with the session.
+export async function getAttachmentBytes(token: string, id: string, link?: string): Promise<Uint8Array> {
   let response: Response;
 
   try {
-    response = await fetch(API_URL + attachmentPath(id), {
-      headers: { Authorization: `Bearer ${token}`, "X-Ostrich-Client": Platform.OS },
-    });
+    response = await fetch(
+      link ?? API_URL + attachmentPath(id),
+      link
+        ? { headers: { "X-Ostrich-Client": Platform.OS }, credentials: "omit", referrerPolicy: "no-referrer" }
+        : { headers: { Authorization: `Bearer ${token}`, "X-Ostrich-Client": Platform.OS } },
+    );
   } catch {
     throw new ApiError("Can't reach the server. Check your connection.", 0);
   }

@@ -1,4 +1,5 @@
 import * as api from "@/api/api";
+import { API_URL } from "@/api/config";
 import {
   attachmentHash,
   decryptAttachment,
@@ -87,6 +88,35 @@ export function openSealed(sealed: Uint8Array, attachment: Pick<Attachment, "key
   return decryptAttachment(sealed, attachment.key);
 }
 
+// Downloads an encrypted file through a short-lived link that carries no
+// user id (the server's blob-links.ts). A server without links (older), or
+// a link that fails, falls back to downloading with the session.
+async function fetchSealed(token: string, id: string) {
+  let link: string | undefined;
+
+  try {
+    const { url } = await api.getAttachmentLink(token, id);
+
+    if (url.startsWith("/api/blobs/")) {
+      link = API_URL + url;
+    }
+  } catch (e) {
+    if (e instanceof api.SessionExpiredError || (e instanceof api.ApiError && e.message === api.ATTACHMENT_NOT_FOUND)) {
+      throw e;
+    }
+  }
+
+  if (link) {
+    try {
+      return await downloadSealed(token, id, link);
+    } catch {
+      // Below, the way older servers serve it.
+    }
+  }
+
+  return downloadSealed(token, id);
+}
+
 // Decrypted files, kept in memory for a while (pictures in a chat are
 // drawn again and again).
 const loaded = new Map<string, Promise<Uint8Array>>();
@@ -96,7 +126,7 @@ export function loadAttachment(token: string, attachment: Attachment): Promise<U
   let bytes = loaded.get(attachment.id);
 
   if (!bytes) {
-    bytes = downloadSealed(token, attachment.id).then((sealed) => openSealed(sealed, attachment));
+    bytes = fetchSealed(token, attachment.id).then((sealed) => openSealed(sealed, attachment));
     bytes.catch(() => loaded.delete(attachment.id));
     loaded.set(attachment.id, bytes);
 
