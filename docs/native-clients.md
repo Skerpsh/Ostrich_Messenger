@@ -170,3 +170,90 @@ chat.
 
 Only Linux was run locally; Windows is built and tested by CI
 (`.github/workflows/native.yml`), not run on a real machine.
+
+## Moving users from the Electron app
+
+Every desktop user moves to the native app in one release, through the
+update they already get. Nothing to download, no new sign-in.
+
+### How the update reaches each install
+
+| Install | How it updates today | The switch |
+|---|---|---|
+| Windows (NSIS, per user) | electron-updater, silently on quit | `latest.yml` points to the native installer; it is run with `/S --updated` |
+| AppImage | electron-updater replaces the file in place | `latest-linux.yml` lists the native AppImage under the same name |
+| .deb, .rpm, .pacman | electron-updater, "Restart to update", installed with pkexec | Native packages named `ostrich-desktop`, higher version, same `/usr/bin/ostrich-desktop` and desktop file |
+| AUR (`ostrich-desktop-bin`) | `yay -Syu`, PKGBUILD set by each release | The PKGBUILD points to the native package |
+| Flatpak bundle from the release page | Does not update (no remote) | The person downloads the new bundle; the app should tell them first |
+
+The updater checks every file against the release's signed `SHA256SUMS`,
+so the native files are signed and listed like the Electron ones. The
+native installers keep the app's identity: app id `com.ostrich.messenger`,
+the shortcut "Ostrich", the executable `ostrich-desktop`, the Windows
+uninstall entry, and the `ostrich://` handler (the Electron app sets it at
+each start: in the registry on Windows, in the desktop file on Linux).
+The Electron app does not start with the system, so there is no autostart
+entry to carry over.
+
+### What the Electron app keeps, and how it is taken over
+
+The profile is in `%APPDATA%\Ostrich` on Windows and `~/.config/Ostrich`
+on Linux. What matters is in its Local Storage (a LevelDB database), for
+the origin `app://ostrich`:
+
+- `ostrich-token`, `ostrich-user`, `ostrich-private-key`: the session and
+  the key, so no new sign-in;
+- `ostrich-app-lock`, `ostrich-app-lock-failures`, `ostrich-duress`,
+  `ostrich-duress-fake`: the PIN, wipe and duress settings, in the same
+  format as the native app's lock (scrypt hashes, never the PINs);
+- `ostrich-peer-key-<me>-<peer>`: known keys, so safety warnings stay;
+- `ostrich-drafts-<me>`, `ostrich-draft-<me>-<chat>`: drafts;
+- `ostrich-theme`, `ostrich-accent`, `ostrich-notifications`,
+  `ostrich-notification-previews` and similar preferences.
+
+The message cache (IndexedDB `ostrich-cache`) is not taken: messages come
+again from the server.
+
+Values are sealed with Electron's `safeStorage` (prefix `\u0001sealed:`)
+when the system offers a keyring:
+
+- Windows: AES-256-GCM (`v10`), its key in `Local State`, protected with
+  DPAPI for the same Windows user.
+- Linux: AES-128-CBC (`v11`), the key derived from the "Chromium Safe
+  Storage" password that the keyring keeps for the application "Ostrich".
+- Linux without a keyring, or a desktop Electron does not recognise: the
+  values are plain text.
+
+All three are read without Electron (checked by hand on Linux with
+gnome-keyring: the private key read back matches).
+
+### Order of the first start
+
+1. The native app finds the Electron profile and no data of its own.
+2. It reads the values above, without changing the old profile. The
+   lock settings come first: if a PIN was set, the native app asks for it
+   before anything else, with the failure count carried over, so the lock
+   is never weaker during the move.
+3. It saves them in its own store (the session and key in the system
+   keyring, as it does after a sign-in).
+4. It checks the session with the server. Only after that succeeds does
+   it remove the old data: Local Storage, IndexedDB, the cache, `Local
+   State` and the keyring entry "Chromium Safe Storage" for Ostrich. Old
+   program files are removed by the installer or the package manager.
+5. If any step fails, the old profile stays, the native app shows the
+   sign-in screen, and the next start tries again.
+
+A wipe PIN typed during the move wipes both stores.
+
+### What cannot be done
+
+- The Flatpak bundle has no updates: those people must install the new
+  bundle by hand. A last Electron release can show them a notice first.
+- An install that never updates (updates refused, offline, pkexec
+  cancelled) keeps the Electron app until the person updates.
+- Removing files does not overwrite them on SSDs; where the values were
+  plain text (Linux without a keyring), they may stay readable on the disk
+  after removal. Sealed values are safe once the keyring entry is gone.
+- If the native app fails to start, the person can sign in from the web
+  app or a phone with the username, password and Ostrich ID, and can
+  install the last Electron release by hand from the release page.
