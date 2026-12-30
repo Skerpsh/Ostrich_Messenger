@@ -604,6 +604,9 @@ Under a flood of requests the backend answers `429` rather than slow down for ev
 process checks 2 passwords at a time with 20 more waiting, and an address (for IPv6, its /64) makes
 up to 600 requests a minute together on the routes without a limit of their own.
 
+Most of the bytes Ostrich moves are encrypted files and relayed calls, not messages. Spreading them
+over volunteer nodes is planned as [Ostrich Nest](https://github.com/Skerpsh/Ostrich_Nest).
+
 ## Testing and CI
 
 ```bash
@@ -695,6 +698,11 @@ what they share (the protocol, the encryption) is checked against the same test 
 3. **An independent security audit**, and fixes for what it finds
 4. **Forward secrecy**: a Double Ratchet for direct chats across all of a user's devices, then for groups
 5. **Sealed sender**: the server delivers a message without learning who sent it
+6. **[Ostrich Nest](https://github.com/Skerpsh/Ostrich_Nest)** (planned): volunteer nodes that anyone can run
+   on a PC, homelab or VPS to carry part of the network's load. A nest serves copies of encrypted files
+   (and later relays calls), never sees a message, holds no accounts and can be turned off at any moment;
+   the database and accounts stay on the main server. The design and the staged plan are in
+   [its repository](https://github.com/Skerpsh/Ostrich_Nest)
 
 ## Contributing
 
