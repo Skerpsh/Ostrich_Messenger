@@ -30,6 +30,9 @@ symphonia = { version = "0.5", default-features = false, features = ["mkv", "ogg
 opus-decoder = "0.1"
 rusty_aac = "2"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# The same font index Slint uses (through i-slint-common), to find the
+# system's interface and emoji fonts.
+fontique = "0.12"
 
 [build-dependencies]
 slint-build = "1.19"
