@@ -14,6 +14,7 @@ pub mod group;
 pub mod groups;
 pub mod known;
 pub mod lock;
+pub mod markup;
 pub mod payload;
 #[cfg(feature = "net")]
 pub mod realtime;

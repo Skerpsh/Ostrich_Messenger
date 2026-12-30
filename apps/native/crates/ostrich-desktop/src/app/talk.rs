@@ -17,6 +17,78 @@ impl Controller {
         t.on_forward_to(move |id| c.forward_to(id.to_string()));
         let c = self.clone();
         t.on_unpin(move || c.pin(None));
+        let c = self.clone();
+        t.on_mention(move |name| c.complete_mention(name.to_string()));
+    }
+
+    /// The ids of the group's members the text mentions (not this account),
+    /// for the server to notify them.
+    pub(super) fn mentions_in(&self, chat_id: &str, text: &str) -> Vec<String> {
+        let names = ostrich_core::markup::mentioned_usernames(text);
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let s = self.state.lock().unwrap();
+        let me = s.account.as_ref().map(|a| a.user_id.clone()).unwrap_or_default();
+        s.signed
+            .get(chat_id)
+            .map(|g| {
+                g.listed
+                    .iter()
+                    .filter(|m| m.user.id != me && names.contains(&m.user.username.to_lowercase()))
+                    .map(|m| m.user.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The "@name" being typed at the end of the text, if any.
+    fn mention_typed(text: &str) -> Option<&str> {
+        let at = text.rfind('@')?;
+        let before = text[..at].chars().next_back();
+        let name = &text[at + 1..];
+        let fits = before.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'))
+            && name.len() <= 32
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        fits.then_some(name)
+    }
+
+    /// In a group, the members whose name starts with what follows a typed "@".
+    pub(super) fn suggest_mentions(&self, text: &str) {
+        let choices: Vec<slint::SharedString> = {
+            let s = self.state.lock().unwrap();
+            let me = s.account.as_ref().map(|a| a.user_id.clone()).unwrap_or_default();
+            match (s.open_chat(), Self::mention_typed(text)) {
+                (Some(chat), Some(typed)) if chat.kind == "group" => {
+                    let typed = typed.to_lowercase();
+                    s.signed
+                        .get(&chat.id)
+                        .map(|g| {
+                            g.listed
+                                .iter()
+                                .filter(|m| m.user.id != me && !m.user.username.is_empty())
+                                .filter(|m| m.user.username.to_lowercase().starts_with(&typed))
+                                .take(5)
+                                .map(|m| m.user.username.clone().into())
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }
+                _ => Vec::new(),
+            }
+        };
+        self.ui(move |w| w.global::<Talk>().set_mention_choices(ModelRc::new(VecModel::from(choices))));
+    }
+
+    fn complete_mention(&self, name: String) {
+        let Some(w) = self.window.upgrade() else { return };
+        let text = w.get_draft().to_string();
+        let Some(typed) = Self::mention_typed(&text) else { return };
+        let start = text.len() - typed.len();
+        let done = format!("{}{name} ", &text[..start]);
+        w.set_draft(done.clone().into());
+        w.global::<Talk>().set_mention_choices(ModelRc::default());
+        self.keep_draft(done);
     }
 
     /// The bar with the open chat's pinned message, and whether this account

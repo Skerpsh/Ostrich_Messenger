@@ -642,6 +642,7 @@ impl Controller {
             s.peer_read_at = None;
             if let Some(chat) = s.chats.iter_mut().find(|c| c.id == id) {
                 chat.unread_count = 0;
+                chat.unread_mentions = 0;
             }
             previous
         };
@@ -1017,6 +1018,11 @@ impl Controller {
             Err(e) => return self.ui(move |w| w.set_status(e.into())),
         };
         let group = chat.kind == "group";
+        let mentions = if group {
+            self.mentions_in(&chat.id, &payload.text)
+        } else {
+            Vec::new()
+        };
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default();
@@ -1058,6 +1064,7 @@ impl Controller {
                 content,
                 attachments: attachments.clone(),
                 reply_to: reply_to.clone(),
+                mentions: mentions.clone(),
                 ..Default::default()
             };
             let mut result = acc.client.send_message(&chat.id, &new(content)).await;
@@ -1200,7 +1207,9 @@ impl Controller {
 
     fn typed(&self) {
         if let Some(w) = self.window.upgrade() {
-            self.keep_draft(w.get_draft().to_string());
+            let text = w.get_draft().to_string();
+            self.suggest_mentions(&text);
+            self.keep_draft(text);
         }
         let s = self.state.lock().unwrap();
         if let (Some(tx), Some(open)) = (&s.realtime, &s.open) {

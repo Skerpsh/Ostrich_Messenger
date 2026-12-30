@@ -149,6 +149,7 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
             .unwrap_or_else(|| preview(me, chat))
             .into(),
         draft: draft.is_some(),
+        mentioned: chat.unread_mentions > 0 && chat.unread_count > 0,
         time: chat
             .last_message
             .as_ref()
