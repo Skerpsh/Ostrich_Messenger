@@ -69,7 +69,7 @@ const collectOptions: Omit<CollectOptions, "counts" | "logMinutes"> = {
   // Several processes (ostrich@3001 ...): all their addresses.
   backendUrls: list(process.env.MONITOR_BACKEND_URLS, ["http://127.0.0.1:3000"]).map((url) => url.replace(/\/+$/, "")),
   monitorSecret: process.env.MONITOR_SECRET || undefined,
-  services: list(process.env.MONITOR_SERVICES, ["ostrich*", "postgresql*", "redis*", "caddy*", "coturn*"]),
+  services: list(process.env.MONITOR_SERVICES, ["ostrich*", "postgresql*", "redis*", "caddy*", "coturn*", "tor", "tor@*"]),
   backupDir: process.env.BACKUP_DIR || "/var/backups/ostrich",
   recentMinutes: REPORT_MINUTES,
 };
