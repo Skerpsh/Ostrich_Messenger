@@ -534,7 +534,8 @@ The backend reads its settings from environment variables, usually in `apps/serv
 | `CORS_ORIGINS` | any | Comma-separated browser origins allowed to call the API |
 | `TRUST_PROXY` | `loopback` | Proxies trusted for `X-Forwarded-For`: `true`, `false` or an address list |
 | `REDIS_URL` | none | Shared state for several backend processes, e.g. `redis://127.0.0.1:6379` |
-| `ATTACHMENTS_DIR` | `apps/server/data/attachments` | Where encrypted files are stored |
+| `ATTACHMENTS_DIR` | `apps/server/data/attachments` | Where encrypted files are stored (and, with object storage, written before they are uploaded) |
+| `S3_BUCKET`, `S3_ENDPOINT`, … | none | S3-compatible object storage for the files instead of the disk ([setup](deploy/README.md#object-storage-optional-off-by-default)) |
 | `EXPO_ACCESS_TOKEN` | none | Expo token for push notifications, if your Expo project requires one |
 | `MONITOR_SECRET` | none | Shared secret for the monitoring bot's stats endpoint |
 | `TURN_URLS` | none | TURN servers for calls, comma separated, e.g. `turn:203.0.113.7:3478?transport=udp,turn:203.0.113.7:3478?transport=tcp` |
