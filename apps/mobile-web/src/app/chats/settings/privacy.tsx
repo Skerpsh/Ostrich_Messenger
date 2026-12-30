@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Text } from "react-native";
 import { SettingsPage } from "@/features/settings/page";
 import { PrivacySection } from "@/features/settings/privacy";
+import { TorSection } from "@/features/settings/tor";
 import { Row, Section, styles } from "@/features/settings/ui";
 import { useAuth } from "@/features/auth/auth";
 import { useAppTheme } from "@/ui/theme";
@@ -37,6 +38,8 @@ export default function PrivacySettings() {
   return (
     <SettingsPage title="Privacy & security">
       <PrivacySection />
+
+      <TorSection />
 
       <Section
         title="Security"
