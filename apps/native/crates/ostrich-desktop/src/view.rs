@@ -310,6 +310,7 @@ fn file_items(list: &[Attachment], files: &Files, to_load: &mut Vec<Attachment>)
                     format_size(a.size)
                 }
                 .into(),
+                duration_ms: a.duration.unwrap_or(0).clamp(0, i64::from(i32::MAX)) as i32,
                 ratio: if a.width > 0 && a.height > 0 {
                     a.height as f32 / a.width as f32
                 } else {

@@ -2,7 +2,7 @@
 //! `cargo run --example peer -- http://localhost:3000 <their username> <text>...`
 //! registers a new account, opens a chat with them and sends each text,
 //! end-to-end encrypted, then prints what they answer for a minute. A text
-//! `file:<path>` sends that file instead.
+//! `file:<path>` sends that file instead, `voice:<path>` as a voice message.
 
 use ostrich_core::api::{Client, ClientConfig, NewMessage};
 use ostrich_core::crypto::{self, Decrypted};
@@ -30,7 +30,8 @@ async fn main() {
         let id = crypto::new_message_id();
         let mut attachments = Vec::new();
         let mut plain = text.clone();
-        if let Some(path) = text.strip_prefix("file:") {
+        let voice = text.starts_with("voice:");
+        if let Some(path) = text.strip_prefix("file:").or_else(|| text.strip_prefix("voice:")) {
             let bytes = std::fs::read(path).unwrap();
             let up = client.upload_attachment(&bytes).await.unwrap();
             let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
@@ -38,6 +39,8 @@ async fn main() {
                 Some("jpg" | "jpeg") => "image/jpeg",
                 Some("png") => "image/png",
                 Some("m4a") => "audio/mp4",
+                Some("webm") => "audio/webm",
+                Some("ogg") => "audio/ogg",
                 _ => "application/octet-stream",
             };
             attachments.push(up.id.clone());
@@ -49,6 +52,7 @@ async fn main() {
                     name,
                     mime: mime.into(),
                     size: bytes.len() as i64,
+                    duration: voice.then_some(3000),
                     ..Default::default()
                 }],
                 ..Default::default()

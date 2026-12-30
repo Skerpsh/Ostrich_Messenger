@@ -4,6 +4,7 @@
 mod files;
 mod groups;
 mod settings;
+mod voice;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,8 @@ struct State {
     /// Pictures of messages, and which came first (the oldest go first).
     files: view::Files,
     file_order: std::collections::VecDeque<String>,
+    /// A voice message being recorded.
+    recorder: Option<crate::voice::Recorder>,
 }
 
 impl State {
@@ -115,6 +118,7 @@ pub struct Controller {
     store: Arc<LocalStore>,
     applock: Arc<Mutex<AppLock<Arc<LocalStore>>>>,
     server: String,
+    player: Arc<crate::voice::Player>,
 }
 
 fn data_dir() -> std::path::PathBuf {
@@ -167,6 +171,7 @@ impl Controller {
             applock: Arc::new(Mutex::new(AppLock::load(store.clone()))),
             store,
             server,
+            player: Arc::new(voice::player(window.as_weak())),
         };
         c.wire(window);
         if let Some(tray) = tray {
@@ -224,6 +229,7 @@ impl Controller {
         self.wire_groups(w);
         self.wire_settings(w);
         self.wire_files(w);
+        self.wire_voice(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -451,6 +457,7 @@ impl Controller {
         self.close_chat();
         self.forget_pictures();
         self.forget_picked();
+        self.stop_audio();
         self.state.lock().unwrap().away_since = None;
         self.ui(|w| {
             w.set_messages(ModelRc::default());
@@ -464,6 +471,7 @@ impl Controller {
         let acc = self.client();
         self.lock().forget();
         self.stop_realtime();
+        self.stop_audio();
         *self.state.lock().unwrap() = State::default();
         self.forget_pictures();
         self.render_picked();
@@ -493,6 +501,7 @@ impl Controller {
         let _ = self.store.remove(ostrich_core::lock::DURESS_KEY);
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.stop_realtime();
+        self.stop_audio();
         *self.state.lock().unwrap() = State::default();
         self.forget_pictures();
         self.render_picked();
@@ -620,6 +629,7 @@ impl Controller {
             previous
         };
         self.forget_picked();
+        self.stop_audio();
         if let Some(tx) = &self.state.lock().unwrap().realtime {
             if let Some(p) = previous.filter(|p| *p != id) {
                 let _ = tx.send(Command::Leave(p));

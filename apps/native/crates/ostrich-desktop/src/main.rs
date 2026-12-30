@@ -7,6 +7,7 @@
 mod app;
 mod secrets;
 mod view;
+mod voice;
 
 slint::include_modules!();
 

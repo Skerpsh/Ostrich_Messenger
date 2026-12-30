@@ -25,6 +25,10 @@ notify-rust = "4"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 mime_guess = "2"
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "symphonia-isomp4", "symphonia-aac"] }
+symphonia = { version = "0.5", default-features = false, features = ["mkv", "ogg"] }
+opus-decoder = "0.1"
+rusty_aac = "2"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 [build-dependencies]

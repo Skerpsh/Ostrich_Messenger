@@ -320,7 +320,7 @@ impl Controller {
         self.ui(|w| w.global::<Files>().set_viewer(Image::default()));
     }
 
-    fn attachment_of(&self, message_id: &str, file_id: &str) -> Option<Attachment> {
+    pub(super) fn attachment_of(&self, message_id: &str, file_id: &str) -> Option<Attachment> {
         let s = self.state.lock().unwrap();
         let (me, chat) = (s.me()?, s.open_chat()?);
         let m = s.messages.iter().find(|m| m.id == message_id)?;
