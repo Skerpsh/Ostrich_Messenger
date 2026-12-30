@@ -24,9 +24,19 @@ pub struct Me<'a> {
     pub group_keys: &'a HashMap<String, BTreeMap<u32, GroupKey>>,
     /// The groups' signed members as last checked, by chat.
     pub signed: &'a HashMap<String, SignedGroup>,
+    /// Sealed letters opened on this device: what they held, by message.
+    pub opened: &'a HashMap<String, Payload>,
 }
 
 impl Me<'_> {
+    /// A message's payload as shown: an opened letter's own.
+    pub fn letter(&self, message_id: &str, p: Payload) -> Payload {
+        match (&p.sealed, self.opened.get(message_id)) {
+            (Some(_), Some(inner)) => inner.clone(),
+            _ => p,
+        }
+    }
+
     fn group_key(&self, chat_id: &str, epoch: u32) -> Option<&[u8; 32]> {
         self.group_keys.get(chat_id)?.get(&epoch).map(|k| &**k)
     }
@@ -89,8 +99,13 @@ fn describe(p: &Payload, own: bool) -> (String, String) {
         };
         return (String::new(), files);
     }
-    if p.sealed.is_some() {
-        files = "✉ A sealed letter".into();
+    if let Some(letter) = &p.sealed {
+        // Not opened yet: what it says to older apps is not shown.
+        let opens = time::OffsetDateTime::from(ostrich_core::sealed::opening_time(letter.round))
+            .format(&Rfc3339)
+            .map(|t| date_time(&t))
+            .unwrap_or_default();
+        return (String::new(), format!("🔒 Sealed letter · opens {opens}"));
     }
     (p.text.clone(), files)
 }
@@ -116,7 +131,7 @@ pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
     let own = last.sender_id == me.id;
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
-            let p = payload::decode_payload(&plain);
+            let p = me.letter(&last.id, payload::decode_payload(&plain));
             let (text, files) = describe(&p, own);
             let shown = if !text.trim().is_empty() {
                 text
@@ -200,7 +215,7 @@ pub fn message_item(
     } else {
         match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
             Decrypted::Ok(plain) => {
-                let p = payload::decode_payload(&plain);
+                let p = me.letter(&m.id, payload::decode_payload(&plain));
                 let (text, files_line) = describe(&p, own);
                 rows = file_items(&p.attachments, files, to_load);
                 if !p.forwarded_from.is_empty() {
@@ -266,7 +281,7 @@ pub fn message_item(
 /// A message's payload, if this device can read it.
 pub fn payload_of(me: &Me, chat: &Chat, m: &Message) -> Option<Payload> {
     match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
-        Decrypted::Ok(plain) => Some(payload::decode_payload(&plain)),
+        Decrypted::Ok(plain) => Some(me.letter(&m.id, payload::decode_payload(&plain))),
         _ => None,
     }
 }
@@ -384,7 +399,7 @@ pub fn quote_text(me: &Me, chat: &Chat, id: &str, sender_id: &str, content: &str
     }
     match decrypt(me, chat, id, sender_id, content) {
         Decrypted::Ok(plain) => {
-            let p = payload::decode_payload(&plain);
+            let p = me.letter(id, payload::decode_payload(&plain));
             let (text, line) = describe(&p, sender_id == me.id);
             let shown = if !p.text.trim().is_empty() {
                 p.text

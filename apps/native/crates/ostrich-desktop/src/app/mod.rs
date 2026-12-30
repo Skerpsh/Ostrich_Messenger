@@ -6,6 +6,7 @@ mod devices;
 mod drafts;
 mod files;
 mod groups;
+mod letters;
 mod recovery;
 mod search;
 mod settings;
@@ -107,6 +108,14 @@ struct State {
     /// the guardians.
     guarding: Vec<ostrich_core::recovery_api::Guarding>,
     recovery_round: u64,
+    /// Sealed letters opened here (decoded, and as kept), those being
+    /// opened, and a counter for the wait until the next one.
+    letters: HashMap<String, Payload>,
+    opened_raw: HashMap<String, String>,
+    letters_asked: HashSet<String>,
+    letters_generation: u64,
+    /// The seal for the message being sent.
+    seal: Option<letters::Seal>,
 }
 
 impl State {
@@ -117,6 +126,7 @@ impl State {
             private_key: &acc.private_key,
             group_keys: &self.group_keys,
             signed: &self.signed,
+            opened: &self.letters,
         })
     }
 
@@ -258,6 +268,7 @@ impl Controller {
         self.wire_search(w);
         self.wire_devices(w);
         self.wire_recovery(w);
+        self.wire_letters(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -429,6 +440,7 @@ impl Controller {
         let Some(acc) = self.client() else { return };
         self.state.lock().unwrap().known = self.load_known(&acc.user_id);
         self.load_drafts(&acc.user_id);
+        self.load_letters(&acc.user_id);
         // The chats as last seen, until the server answers (or without network).
         let cached = self.cached_chats();
         let shown = {
@@ -547,6 +559,9 @@ impl Controller {
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.forget_drafts();
         self.forget_cache();
+        if let Some(acc) = &acc {
+            self.forget_letters(&acc.user_id);
+        }
         self.stop_realtime();
         self.stop_audio();
         *self.state.lock().unwrap() = State::default();
@@ -898,6 +913,7 @@ impl Controller {
 
     fn render_messages(&self, scroll: bool) {
         self.cache_open_chat_soon();
+        self.open_letters();
         // Built on the window's thread: the rows hold pictures and models.
         let state = self.state.clone();
         let c = self.clone();
@@ -1050,6 +1066,11 @@ impl Controller {
             return;
         }
 
+        match self.seal_asked() {
+            Ok(seal) => self.state.lock().unwrap().seal = seal,
+            Err(e) => return w.set_status(e.into()),
+        }
+        w.global::<crate::Talk>().set_sealing(false);
         w.set_draft("".into());
         self.drop_draft(&chat.id);
         let reply_to = self.state.lock().unwrap().replying.take();
@@ -1072,7 +1093,16 @@ impl Controller {
     /// sending until the server has it.
     fn send_payload(&self, acc: Arc<Account>, chat: Chat, payload: Payload, reply_to: Option<String>) {
         let id = crypto::new_message_id();
-        let plain = payload::encode_payload(&payload);
+        // Sealed: the payload goes time-locked inside the one sent.
+        let seal = self.state.lock().unwrap().seal.take();
+        let (sent, deliver_at) = match seal {
+            Some(seal) => match Self::seal_payload(&payload, seal) {
+                Ok(sealed) => sealed,
+                Err(e) => return self.ui(move |w| w.set_status(e.into())),
+            },
+            None => (payload.clone(), None),
+        };
+        let plain = payload::encode_payload(&sent);
         let attachments: Vec<String> = payload.attachments.iter().map(|a| a.id.clone()).collect();
         let content = match self.encrypt_for(&chat, &id, &plain) {
             Ok(c) => c,
@@ -1126,6 +1156,7 @@ impl Controller {
                 attachments: attachments.clone(),
                 reply_to: reply_to.clone(),
                 mentions: mentions.clone(),
+                deliver_at: deliver_at.clone(),
                 ..Default::default()
             };
             let mut result = acc.client.send_message(&chat.id, &new(content)).await;
