@@ -1,11 +1,13 @@
-import { access, copyFile, rename, unlink } from "node:fs/promises";
-import { createReadStream, createWriteStream } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
 import crypto from "node:crypto";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { FastifyInstance, FastifyReply } from "fastify";
 import {
   attachmentPath,
+  attachmentStore,
   hasRoomFor,
   insertWithinQuota,
   MAX_ATTACHMENT_BYTES,
@@ -189,7 +191,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       }
 
       try {
-        await rename(part, file);
+        await attachmentStore().put(id, part, size, sha256);
       } catch (error) {
         await db.query("DELETE FROM attachments WHERE id = $1", [id]).catch(() => {});
         await unlink(part).catch(() => {});
@@ -221,7 +223,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       const target = request.body.id;
 
       const readable = await db.query(CAN_READ, [source, request.user.id]);
-      const exists = await access(attachmentPath(source)).then(() => true, () => false);
+      const exists = readable.rows.length > 0 && (await attachmentStore().exists(source));
 
       if (readable.rows.length === 0 || !exists) {
         return reply.status(404).send({ error: NOT_FOUND });
@@ -249,11 +251,9 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       }
 
       try {
-        await copyFile(attachmentPath(source), attachmentPath(target) + PART_SUFFIX);
-        await rename(attachmentPath(target) + PART_SUFFIX, attachmentPath(target));
+        await attachmentStore().copy(source, target);
       } catch (error) {
         await db.query("DELETE FROM attachments WHERE id = $1", [target]).catch(() => {});
-        await unlink(attachmentPath(target) + PART_SUFFIX).catch(() => {});
         throw error;
       }
 
@@ -272,10 +272,9 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
     async (request, reply) => {
       const { id } = request.params;
       const readable = await db.query(CAN_READ, [id, request.user.id]);
+      const file = readable.rows.length > 0 ? await attachmentStore().get(id) : null;
 
-      const file = attachmentPath(id);
-
-      if (readable.rows.length === 0 || !(await access(file).then(() => true, () => false))) {
+      if (!file) {
         return reply.status(404).send({ error: NOT_FOUND });
       }
 
@@ -335,9 +334,9 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       }
 
       const row = (await db.query("SELECT size, sha256 FROM attachments WHERE id = $1", [id])).rows[0];
-      const file = attachmentPath(id);
+      const file = row ? await attachmentStore().get(id) : null;
 
-      if (!row || !(await access(file).then(() => true, () => false))) {
+      if (!file) {
         return reply.status(404).send({ error: NOT_FOUND });
       }
 
@@ -350,7 +349,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
 // The headers of an encrypted file, and the file.
 function sendFile(
   reply: FastifyReply,
-  file: string,
+  file: Readable,
   row: { size: number; sha256: Buffer | null },
   cacheControl: string,
 ) {
@@ -364,5 +363,5 @@ function sendFile(
     reply.header("X-Content-SHA256", row.sha256.toString("hex"));
   }
 
-  return reply.send(createReadStream(file));
+  return reply.send(file);
 }
