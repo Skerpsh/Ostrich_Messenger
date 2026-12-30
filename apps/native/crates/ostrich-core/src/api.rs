@@ -105,6 +105,52 @@ struct AuthResponse {
     keys: Option<AccountKeys>,
 }
 
+/// A code another device scans to log this one in (see [`Client::create_device_link`]).
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeviceLink {
+    pub id: String,
+    pub secret: String,
+    #[serde(default)]
+    pub expires_at: String,
+}
+
+/// What the device that shows a login code hears back.
+pub enum LinkAnswer {
+    Pending,
+    Approved(Session),
+}
+
+/// One of the account's sessions (devices).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct DeviceSession {
+    pub id: String,
+    /// "web", "ios", "android", "cli", "desktop", ...
+    #[serde(default, deserialize_with = "null_default")]
+    pub client: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub last_used_at: String,
+    #[serde(default)]
+    pub current: bool,
+}
+
+const LOGIN_PREFIX: &str = "ostrich-login:";
+
+/// The text of a login QR code: the link and this device's public key.
+pub fn login_qr(link_id: &str, public_key: &str) -> String {
+    format!("{LOGIN_PREFIX}{link_id}:{public_key}")
+}
+
+/// A login QR code's link id and public key.
+pub fn parse_login_qr(text: &str) -> Option<(String, String)> {
+    let rest = text.trim().strip_prefix(LOGIN_PREFIX)?;
+    let (id, key) = rest.split_once(':')?;
+    let id_ok = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    let key_ok = key.len() == 44 && key.ends_with('=') && key[..43].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/');
+    (id_ok && key_ok).then(|| (id.to_owned(), key.to_owned()))
+}
+
 /// A session on this device: the token and the account's private key.
 pub struct Session {
     pub token: String,
@@ -392,6 +438,94 @@ impl Client {
             private_key,
             new_ostrich_id: None,
         })
+    }
+
+    /// A new login code for this device (no account yet): shown as
+    /// [`login_qr`] with the public key of [`crypto::new_link_keys`].
+    pub async fn create_device_link(&self) -> Result<DeviceLink> {
+        self.post("/api/device-links", json!({})).await
+    }
+
+    /// Asks whether a device of the account has approved the code; once it
+    /// has, the session and the account's key, opened with `link_private`
+    /// and checked against the account's public key.
+    pub async fn device_link_session(&self, link: &DeviceLink, link_private: &[u8; 32]) -> Result<LinkAnswer> {
+        #[derive(Deserialize)]
+        struct R {
+            status: String,
+            #[serde(default)]
+            token: String,
+            #[serde(default)]
+            user: Option<Account>,
+            #[serde(default)]
+            keys: Option<AccountKeys>,
+            #[serde(default)]
+            sealed_key: String,
+            #[serde(default)]
+            sealer_public_key: String,
+        }
+        let path = format!("/api/device-links/{}/session", path_escape(&link.id));
+        let r: R = self.post(&path, json!({ "secret": link.secret })).await?;
+        if r.status != "approved" {
+            return Ok(LinkAnswer::Pending);
+        }
+        let (Some(user), Some(keys)) = (r.user, r.keys) else {
+            return Err(ApiError::Invalid("the server did not return the account".into()));
+        };
+        let private_key = crypto::open_link_seal(link_private, &r.sealer_public_key, &r.sealed_key, &link.id)?;
+        if crypto::public_key_of(&private_key) != keys.public_key {
+            return Err(ApiError::Crypto(crate::Error::Invalid(
+                "The device that scanned the code sent a wrong key",
+            )));
+        }
+        if r.token.is_empty() {
+            return Err(ApiError::Invalid("no session token".into()));
+        }
+        Ok(LinkAnswer::Approved(Session {
+            token: r.token,
+            user,
+            private_key,
+            new_ostrich_id: None,
+        }))
+    }
+
+    /// What kind of device shows the code, for the one approving it.
+    pub async fn device_link_client(&self, link_id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default, deserialize_with = "null_default")]
+            client: String,
+        }
+        let r: R = self.get(&format!("/api/device-links/{}", path_escape(link_id))).await?;
+        Ok(r.client)
+    }
+
+    /// Logs the device that shows the code in: the account's key goes to
+    /// it, sealed for its key alone.
+    pub async fn approve_device_link(&self, link_id: &str, link_public: &str, account_private: &[u8; 32]) -> Result<()> {
+        let (sealed, public) = crypto::seal_for_link(account_private, link_public, link_id)?;
+        self.post::<Value>(
+            &format!("/api/device-links/{}/approve", path_escape(link_id)),
+            json!({ "sealed_key": sealed, "public_key": public }),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// The account's sessions, this one marked current.
+    pub async fn sessions(&self) -> Result<Vec<DeviceSession>> {
+        #[derive(Deserialize)]
+        struct R {
+            sessions: Vec<DeviceSession>,
+        }
+        Ok(self.get::<R>("/api/auth/sessions").await?.sessions)
+    }
+
+    /// Logs another of the account's devices out.
+    pub async fn end_session(&self, session_id: &str) -> Result<()> {
+        self.request::<Value>(Method::DELETE, &format!("/api/auth/sessions/{}", path_escape(session_id)), None)
+            .await
+            .map(drop)
     }
 
     pub async fn me(&self) -> Result<Account> {

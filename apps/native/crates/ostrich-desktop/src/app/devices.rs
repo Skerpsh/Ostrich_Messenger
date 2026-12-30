@@ -1,0 +1,317 @@
+//! Devices: logging this device in with a QR code another device of the
+//! account approves, the account's sessions, and approving another device's
+//! code (pasted as text, or read from a picture of it: this app does not
+//! use the camera).
+
+use std::time::Duration;
+
+use ostrich_core::api::{self, ApiError, Client, ClientConfig, LinkAnswer};
+use ostrich_core::crypto;
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+
+use super::{CLIENT_NAME, Controller, error_text};
+use crate::{DeviceItem, Devices};
+
+const POLL: Duration = Duration::from_secs(2);
+
+/// A QR code as a picture: black modules on white, with the quiet zone.
+fn qr_image(text: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let (scale, quiet) = (6usize, 4usize);
+    let side = (width + 2 * quiet) * scale;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(side as u32, side as u32);
+    let pixels = buffer.make_mut_slice();
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let (x, y) = (i % side / scale, i / side / scale);
+        let dark = x >= quiet
+            && y >= quiet
+            && x < width + quiet
+            && y < width + quiet
+            && colors[(y - quiet) * width + (x - quiet)] == qrcode::Color::Dark;
+        let v = if dark { 0 } else { 255 };
+        *pixel = Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+    }
+    Some(buffer)
+}
+
+/// The text of the first QR code in a picture.
+fn read_qr(path: &std::path::Path) -> Option<String> {
+    let picture = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?
+        .to_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(picture);
+    prepared
+        .detect_grids()
+        .into_iter()
+        .find_map(|g| g.decode().ok().map(|(_, text)| text))
+}
+
+fn client_label(client: &str) -> String {
+    match client {
+        "" => "Unknown device".into(),
+        "desktop" => "Desktop app".into(),
+        "web" => "Web".into(),
+        "ios" => "iPhone".into(),
+        "android" => "Android".into(),
+        "cli" => "Terminal app".into(),
+        other => other.into(),
+    }
+}
+
+impl Controller {
+    pub(super) fn wire_devices(&self, w: &crate::AppWindow) {
+        let d = w.global::<Devices>();
+        let c = self.clone();
+        d.on_start_qr(move || c.start_qr_login());
+        let c = self.clone();
+        d.on_stop_qr(move || c.stop_qr_login());
+        let c = self.clone();
+        d.on_refresh(move || c.load_sessions());
+        let c = self.clone();
+        d.on_end(move |id| c.end_session(id.to_string()));
+        let c = self.clone();
+        d.on_check_code(move |text| c.check_code(text.to_string()));
+        let c = self.clone();
+        d.on_read_picture(move || c.read_code_picture());
+        let c = self.clone();
+        d.on_approve(move || c.approve_code());
+    }
+
+    // --- this device, logged in by another ---
+
+    fn start_qr_login(&self) {
+        let round = {
+            let mut s = self.state.lock().unwrap();
+            s.qr_round += 1;
+            s.qr_round
+        };
+        self.ui(|w| {
+            w.set_error("".into());
+            w.global::<Devices>().set_qr(Image::default());
+            w.set_screen("qr-login".into());
+        });
+        let c = self.clone();
+        self.rt.spawn(async move { c.qr_login(round).await });
+    }
+
+    fn stop_qr_login(&self) {
+        self.state.lock().unwrap().qr_round += 1;
+        self.ui(|w| {
+            w.global::<Devices>().set_qr(Image::default());
+            w.set_screen("login".into());
+        });
+    }
+
+    fn qr_current(&self, round: u64) -> bool {
+        self.state.lock().unwrap().qr_round == round
+    }
+
+    /// Shows a code and asks every two seconds whether a device approved
+    /// it; an expired code is replaced by a new one.
+    async fn qr_login(&self, round: u64) {
+        let anon = match Client::new(ClientConfig::new(&self.server, CLIENT_NAME)) {
+            Ok(a) => a,
+            Err(e) => return self.qr_failed(round, error_text(&e)),
+        };
+        'codes: loop {
+            let (link_private, link_public) = crypto::new_link_keys();
+            let link = match anon.create_device_link().await {
+                Ok(l) => l,
+                Err(e) => return self.qr_failed(round, error_text(&e)),
+            };
+            if !self.qr_current(round) {
+                return;
+            }
+            let Some(buffer) = qr_image(&api::login_qr(&link.id, &link_public)) else {
+                return self.qr_failed(round, "The code could not be made".into());
+            };
+            self.ui(move |w| w.global::<Devices>().set_qr(Image::from_rgba8(buffer)));
+            loop {
+                tokio::time::sleep(POLL).await;
+                if !self.qr_current(round) {
+                    return;
+                }
+                match anon.device_link_session(&link, &link_private).await {
+                    Ok(LinkAnswer::Pending) => {}
+                    Ok(LinkAnswer::Approved(session)) => {
+                        if self.qr_current(round) {
+                            self.state.lock().unwrap().qr_round += 1;
+                            self.ui(|w| w.global::<Devices>().set_qr(Image::default()));
+                            self.accept_session(anon, session);
+                        }
+                        return;
+                    }
+                    Err(ApiError::Server { status: 404, .. }) => continue 'codes,
+                    // Offline for a moment: asked again.
+                    Err(ApiError::Network(_)) => {}
+                    Err(e) => return self.qr_failed(round, error_text(&e)),
+                }
+            }
+        }
+    }
+
+    fn qr_failed(&self, round: u64, text: String) {
+        if self.qr_current(round) {
+            self.ui(move |w| {
+                w.global::<Devices>().set_qr(Image::default());
+                w.set_error(text.into());
+            });
+        }
+    }
+
+    // --- the account's devices ---
+
+    pub(super) fn load_sessions(&self) {
+        let Some(acc) = self.client() else { return };
+        let c = self.clone();
+        self.rt.spawn(async move {
+            match acc.client.sessions().await {
+                Ok(list) => {
+                    let items: Vec<DeviceItem> = list
+                        .iter()
+                        .map(|s| DeviceItem {
+                            id: s.id.clone().into(),
+                            name: client_label(&s.client).into(),
+                            detail: if s.current {
+                                "This device".into()
+                            } else {
+                                format!("Last used {}", crate::view::short_time(&s.last_used_at)).into()
+                            },
+                            current: s.current,
+                        })
+                        .collect();
+                    c.ui(move |w| w.global::<Devices>().set_list(ModelRc::new(VecModel::from(items))));
+                }
+                Err(e) => {
+                    let t = error_text(&e);
+                    c.ui(move |w| w.global::<Devices>().set_notice(t.into()));
+                }
+            }
+        });
+    }
+
+    fn end_session(&self, id: String) {
+        let Some(acc) = self.client() else { return };
+        let c = self.clone();
+        self.rt.spawn(async move {
+            match acc.client.end_session(&id).await {
+                Ok(()) => c.load_sessions(),
+                Err(e) => {
+                    let t = error_text(&e);
+                    c.ui(move |w| w.global::<Devices>().set_notice(t.into()));
+                }
+            }
+        });
+    }
+
+    // --- approving another device ---
+
+    fn check_code(&self, text: String) {
+        let Some(acc) = self.client() else { return };
+        let Some((id, public)) = api::parse_login_qr(&text) else {
+            self.ui(|w| {
+                let d = w.global::<Devices>();
+                d.set_link_client("".into());
+                d.set_notice("This is not a login code from Ostrich".into());
+            });
+            return;
+        };
+        self.state.lock().unwrap().scanned = Some((id.clone(), public));
+        let c = self.clone();
+        self.rt.spawn(async move {
+            let (client, notice) = match acc.client.device_link_client(&id).await {
+                Ok(client) => (client_label(&client), String::new()),
+                Err(e) => (String::new(), error_text(&e)),
+            };
+            c.ui(move |w| {
+                let d = w.global::<Devices>();
+                d.set_link_client(client.into());
+                d.set_notice(notice.into());
+            });
+        });
+    }
+
+    fn read_code_picture(&self) {
+        let c = self.clone();
+        self.rt.spawn(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("A picture of the login code")
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let path = file.path().to_owned();
+            let text = tokio::task::spawn_blocking(move || read_qr(&path)).await.ok().flatten();
+            match text {
+                Some(text) => {
+                    let shown = text.clone();
+                    c.ui(move |w| w.global::<Devices>().set_link_code(shown.into()));
+                    c.check_code(text);
+                }
+                None => c.ui(|w| w.global::<Devices>().set_notice("No QR code was found in the picture".into())),
+            }
+        });
+    }
+
+    fn approve_code(&self) {
+        let Some(acc) = self.client() else { return };
+        let Some((id, public)) = self.state.lock().unwrap().scanned.take() else {
+            return;
+        };
+        let duress = self.state.lock().unwrap().duress;
+        let c = self.clone();
+        self.rt.spawn(async move {
+            // Opened with the duress PIN: the account's key never goes to a
+            // new device; it looks as if the code had expired, as in the apps.
+            let result = if duress {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                Err("This code has expired: show a new one on the other device and try again".to_owned())
+            } else {
+                acc.client
+                    .approve_device_link(&id, &public, &acc.private_key)
+                    .await
+                    .map_err(|e| error_text(&e))
+            };
+            let notice = match result {
+                Ok(()) => "The device is logged in".to_owned(),
+                Err(e) => e,
+            };
+            c.ui(move |w| {
+                let d = w.global::<Devices>();
+                d.set_link_client("".into());
+                d.set_link_code("".into());
+                d.set_notice(notice.into());
+            });
+            // Its session is listed once it has picked it up.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            c.load_sessions();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_made_code_reads_back() {
+        let text = ostrich_core::api::login_qr("0b6c3f3e-8a4f-4a39-9d36-1c2f6b0e9a11", &format!("{}=", "A".repeat(43)));
+        assert!(ostrich_core::api::parse_login_qr(&text).is_some());
+        let buffer = super::qr_image(&text).unwrap();
+        let (w, h) = (buffer.width(), buffer.height());
+        let luma: Vec<u8> = buffer.as_slice().iter().map(|p| p.r).collect();
+        let picture = image::GrayImage::from_raw(w, h, luma).unwrap();
+        let dir = std::env::temp_dir().join(format!("ostrich-qr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("code.png");
+        picture.save(&path).unwrap();
+        assert_eq!(super::read_qr(&path).as_deref(), Some(text.as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

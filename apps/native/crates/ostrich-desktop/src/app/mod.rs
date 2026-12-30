@@ -2,6 +2,7 @@
 //! websocket and the app lock. The window only shows what this gives it.
 
 mod cache;
+mod devices;
 mod drafts;
 mod files;
 mod groups;
@@ -98,6 +99,9 @@ struct State {
     /// The search, lower case, and a counter to search once typing pauses.
     query: String,
     search_generation: u64,
+    /// Bumped to stop showing a login code; the code being approved here.
+    qr_round: u64,
+    scanned: Option<(String, String)>,
 }
 
 impl State {
@@ -247,6 +251,7 @@ impl Controller {
         self.wire_voice(w);
         self.wire_talk(w);
         self.wire_search(w);
+        self.wire_devices(w);
     }
 
     /// Checks now and then whether the app should lock in the background.

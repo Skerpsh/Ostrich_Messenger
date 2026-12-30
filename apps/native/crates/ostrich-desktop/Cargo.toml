@@ -33,6 +33,9 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 # The same font index Slint uses (through i-slint-common), to find the
 # system's interface and emoji fonts.
 fontique = "0.12"
+# Login codes: made here, and read from a picture of one.
+qrcode = { version = "0.14", default-features = false }
+rqrr = "0.10"
 
 [build-dependencies]
 slint-build = "1.19"
