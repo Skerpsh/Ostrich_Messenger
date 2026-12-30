@@ -166,6 +166,7 @@
       ],
       "expo-asset",
       "./plugins/abi-splits",
+      "./plugins/onion-cleartext",
       [
         "expo-build-properties",
         {

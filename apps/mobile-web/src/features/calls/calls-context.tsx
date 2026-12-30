@@ -24,6 +24,8 @@ import { encodePayload, type CallEntry } from "@/features/chat/payload";
 import { encryptForChat } from "@/features/chat/use-chat-crypto";
 import { useLatest } from "@/ui/use-latest";
 import { webrtc } from "./webrtc";
+import { TOR_MODE } from "@/api/config";
+import { confirmDialog } from "@/platform/confirm";
 
 // The call of this device (one at a time, see features/calls/calls.ts), on top of
 // every screen: incoming calls ring wherever the user is.
@@ -35,11 +37,11 @@ type CallsValue = {
   setMinimized: (minimized: boolean) => void;
   // Why a call cannot start in this chat, or null.
   callBlocker: (chat: Chat) => string | null;
-  // Returns an error to show, or null when the call has started; video:
-  // with the camera on.
+  // Returns an error to show, or null when the call has started (or, in
+  // Tor mode, the user chose not to call); video: with the camera on.
   startCall: (chat: Chat, video?: boolean) => Promise<string | null>;
-  // video: with the camera on.
-  accept: (video: boolean) => void;
+  // video: with the camera on. In Tor mode, asks first.
+  accept: (video: boolean) => void | Promise<void>;
   decline: () => void;
   hangUp: () => void;
   toggleMute: () => void;
@@ -51,6 +53,20 @@ type CallsValue = {
   playAudio: () => void;
   stats: () => Promise<CallStats | null>;
 };
+
+// Tor mode (api/config.ts): calls cannot go through Tor (WebRTC sends its
+// audio and video over UDP, which Tor does not carry), so starting or
+// answering one would show this device's IP address to the other person,
+// or to the call server when it relays. Each call asks first; nothing of
+// the call is set up before the user agrees (an incoming call's offer is
+// only read until it is answered).
+function callOutsideTor(chat: Chat, answering: boolean) {
+  return confirmDialog(
+    answering ? "Answer outside Tor?" : "Call outside Tor?",
+    `Calls can't go through Tor. This call connects without it, and @${chat.username ?? "…"} or the call server will see your IP address. Your messages keep going through Tor.`,
+    answering ? "Answer anyway" : "Call anyway",
+  );
+}
 
 const CallsContext = createContext<CallsValue | null>(null);
 
@@ -237,6 +253,11 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       return `@${chat.username ?? "…"} has not set up end-to-end encryption yet`;
     }
 
+    // Tor Browser turns WebRTC off.
+    if (Platform.OS === "web" && typeof RTCPeerConnection === "undefined") {
+      return "This browser has calls turned off";
+    }
+
     return null;
   }, []);
 
@@ -268,6 +289,15 @@ export function CallsProvider({ children }: { children: ReactNode }) {
         return `@${chat.username}'s security key has changed: compare the safety code in the chat menu first`;
       }
 
+      // Not agreed: nothing to show.
+      if (TOR_MODE && !(await callOutsideTor(chat, false))) {
+        return null;
+      }
+
+      if (live(sessionRef.current)) {
+        return "You are already in a call";
+      }
+
       let onChange: (view: CallView) => void = () => {};
       const session = CallSession.outgoing(chat, { ...deps, onChange: (view) => onChange(view) }, video);
       onChange = track(session);
@@ -284,9 +314,22 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     setMinimized,
     callBlocker,
     startCall,
-    accept: (video) => {
+    accept: async (video) => {
       webrtc.unlockAudio();
-      active()?.accept(video);
+      const session = active();
+
+      if (!session) {
+        return;
+      }
+
+      if (TOR_MODE && !(await callOutsideTor(session.view.chat, true))) {
+        return;
+      }
+
+      // Still the same call, still ringing (session.accept checks).
+      if (active() === session) {
+        session.accept(video);
+      }
     },
     decline: () => active()?.decline(),
     hangUp: () => active()?.hangUp(),

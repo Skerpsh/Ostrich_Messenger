@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import { API_URL } from "./config";
+import { ONION_SITE } from "@/platform/tor";
 import { getItem, removeItem, setItem } from "@/platform/storage";
 
 // Links into Ostrich: an invite to a group, a user's profile; and what a
@@ -10,10 +11,12 @@ const DEFAULT_WEB_URL = "https://ostrich-messenger.online";
 
 // Where the web app is: this page on the web; for the apps
 // EXPO_PUBLIC_WEB_URL, else Ostrich's site for the default server or the
-// server's own address for another one (where Caddy serves both).
+// server's own address for another one (where Caddy serves both). At the
+// onion address, links still name the usual site: whoever gets them may
+// not use Tor (and the app reads links of any address, parseLink).
 export const WEB_URL = (
   process.env.EXPO_PUBLIC_WEB_URL ||
-  (Platform.OS === "web" && typeof location !== "undefined"
+  (Platform.OS === "web" && typeof location !== "undefined" && !ONION_SITE
     ? location.origin
     : process.env.EXPO_PUBLIC_API_URL
       ? API_URL

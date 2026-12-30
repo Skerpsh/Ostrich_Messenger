@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
 import { firstLink, type PageMeta } from "./link-meta";
 import { fetchLinkPreview, MAKES_LINK_PREVIEWS } from "./link-preview";
+import { TOR_MODE } from "@/api/config";
 
 const DELAY_MS = 600;
 
 // The preview of the first link of a message being written (phones only,
-// see link-preview.ts), loaded once typing pauses. dismiss() drops it
+// see link-preview.ts), loaded once typing pauses. Not in Tor mode: the
+// phone would load the linked site itself. dismiss() drops it
 // for that link.
 export function useLinkPreview(text: string, enabled: boolean) {
   const [loaded, setLoaded] = useState<{ url: string; meta: PageMeta } | null>(null);
   const [dismissed, setDismissed] = useState<string[]>([]);
 
-  const url = enabled && MAKES_LINK_PREVIEWS ? firstLink(text) : null;
+  const url = enabled && MAKES_LINK_PREVIEWS && !TOR_MODE ? firstLink(text) : null;
   const wanted = url && !dismissed.includes(url) ? url : null;
 
   useEffect(() => {
