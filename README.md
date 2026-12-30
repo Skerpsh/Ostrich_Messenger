@@ -57,6 +57,7 @@
 - 🔒 **App lock**: a 4-digit PIN when Ostrich starts and after it was in the background (as you choose), only on the device; a **wipe PIN** and, if you want, 10 wrong PINs in a row remove everything Ostrich keeps on the device and log it out
 - 🙈 **Head in the sand**: a duress PIN, for when someone makes you open Ostrich: it opens as usual but shows only the chats you chose, with made-up recovery, "If I disappear", devices, account and lock settings, no push notifications on that phone, and can silently send a message you wrote ahead to someone you trust. Only on the device, and off unless you turn it on
 - 🗄 **What the server sees**: any message or chat exactly as the server stores it, fetched from it, next to what stays encrypted
+- 🧅 **Tor**: an onion address for Tor Browser, and a *Connect through Tor* switch in the desktop and phone apps (with Orbot) and the CLI, so the server never sees your IP address; calls ask first, as they cannot go through Tor ([what it hides and what not](docs/tor.md))
 - 📲 **Log in with a QR code**: a logged-in device scans it and sends the account's key encrypted for the new device only
 
 **Messaging**
@@ -529,6 +530,7 @@ The backend reads its settings from environment variables, usually in `apps/serv
 | `HOST` | `0.0.0.0` | Address to listen on. Use `127.0.0.1` behind a reverse proxy. |
 | `CORS_ORIGINS` | any | Comma-separated browser origins allowed to call the API |
 | `TRUST_PROXY` | `loopback` | Proxies trusted for `X-Forwarded-For`: `true`, `false` or an address list |
+| `ONION_SECRET` | none | The onion site's secret header, by which the backend knows requests through Tor ([`docs/tor.md`](docs/tor.md)) |
 | `REDIS_URL` | none | Shared state for several backend processes, e.g. `redis://127.0.0.1:6379` |
 | `ATTACHMENTS_DIR` | `apps/server/data/attachments` | Where encrypted files are stored |
 | `EXPO_ACCESS_TOKEN` | none | Expo token for push notifications, if your Expo project requires one |
