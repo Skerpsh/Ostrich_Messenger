@@ -19,6 +19,7 @@ pub mod payload;
 #[cfg(feature = "net")]
 pub mod realtime;
 pub mod recovery;
+pub mod recovery_api;
 #[cfg(feature = "sealed")]
 pub mod sealed;
 pub mod store;

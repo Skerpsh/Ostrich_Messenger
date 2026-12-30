@@ -356,3 +356,94 @@ async fn a_group_end_to_end() {
     m.leave_group(me_m, &id).await.unwrap();
     assert!(m.chats().await.unwrap().iter().all(|c| c.id != id));
 }
+
+/// Recovery through two friends. The day's wait is skipped only when the
+/// test may change the database (OSTRICH_E2E_DATABASE_URL, used with psql);
+/// otherwise it stops once the guardians have approved.
+#[tokio::test]
+async fn recovery_through_friends() {
+    use ostrich_core::recovery_api;
+    let Some(server) = server() else {
+        eprintln!("OSTRICH_E2E_SERVER not set: skipped");
+        return;
+    };
+    let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
+    let password = "correct horse battery";
+    let owner = anon.register(&name("own"), password).await.unwrap();
+    let o = anon.clone().with_token(&owner.token);
+    let mut guardians = Vec::new();
+    for _ in 0..2 {
+        let g = anon.register(&name("grd"), password).await.unwrap();
+        o.create_chat(&g.user.username).await.unwrap();
+        guardians.push(g);
+    }
+    let chosen: Vec<(String, String)> = guardians
+        .iter()
+        .map(|g| (g.user.id.clone(), crypto::public_key_of(&g.private_key)))
+        .collect();
+    let old_id = owner.new_ostrich_id.clone().unwrap();
+    assert!(
+        o.choose_guardians(&crypto::generate_ostrich_id(), &chosen, 2).await.is_err(),
+        "another OstrichID"
+    );
+    let status = o.choose_guardians(&old_id, &chosen, 2).await.unwrap();
+    assert_eq!(status.setup.as_ref().map(|s| (s.threshold, s.guardians.len())), Some((2, 2)));
+
+    // A new device asks.
+    let (one_time, one_time_public) = crypto::new_link_keys();
+    let asked = anon
+        .request_recovery(&owner.user.username, password, &one_time_public)
+        .await
+        .unwrap();
+    assert_eq!((asked.threshold, asked.total), (2, 2));
+    let code = ostrich_core::recovery::recovery_code(&one_time_public).unwrap();
+    assert_eq!(o.recovery_status().await.unwrap().requests.len(), 1, "the owner sees it");
+
+    for g in &guardians {
+        let c = anon.clone().with_token(&g.token);
+        let friend = c.guarding().await.unwrap().into_iter().next().expect("guarding the owner");
+        if code != "000 000" {
+            assert!(c.approve_recovery(&friend, "000 000", &g.private_key, &g.user.id).await.is_err());
+        }
+        c.approve_recovery(&friend, &code, &g.private_key, &g.user.id).await.unwrap();
+    }
+    let progress = anon.recovery_progress(&asked.id, &asked.secret).await.unwrap();
+    assert_eq!((progress.state.as_str(), progress.approvals), ("waiting", 2));
+
+    let Ok(db) = std::env::var("OSTRICH_E2E_DATABASE_URL") else {
+        eprintln!("OSTRICH_E2E_DATABASE_URL not set: the day's wait is not skipped");
+        return;
+    };
+    let sql = format!(
+        "UPDATE recovery_requests SET ready_at = now() - interval '1 second' WHERE id = '{}'",
+        asked.id
+    );
+    assert!(
+        std::process::Command::new("psql")
+            .arg(&db)
+            .arg("-c")
+            .arg(&sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let progress = anon.recovery_progress(&asked.id, &asked.secret).await.unwrap();
+    assert_eq!(progress.state, "ready");
+    let id = recovery_api::recovered_id(&progress, &asked.id, &one_time, asked.threshold).expect("the shares give it");
+    assert_eq!(id, crypto::normalize_ostrich_id(&old_id).unwrap());
+
+    let new_id = crypto::generate_ostrich_id();
+    let session = anon
+        .login_recovered(&owner.user.username, password, Some(&id), &new_id)
+        .await
+        .unwrap();
+    assert_eq!(*session.private_key, *owner.private_key);
+    assert_eq!(session.new_ostrich_id, Some(crypto::format_ostrich_id(&new_id)));
+    // Again, as after a lost answer: the new OstrichID already works.
+    let again = anon
+        .login_recovered(&owner.user.username, password, Some(&id), &new_id)
+        .await
+        .unwrap();
+    assert_eq!(*again.private_key, *owner.private_key);
+    assert!(anon.login(&owner.user.username, password, &old_id).await.is_err());
+}
