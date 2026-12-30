@@ -10,4 +10,7 @@ export const metrics = {
   // Calls started, and of them answered (calls.ts).
   callsStarted: 0,
   callsAnswered: 0,
+  // Bytes of encrypted files served from here (nests report their own,
+  // see nests.ts).
+  attachmentBytes: 0,
 };

@@ -16,7 +16,9 @@ import {
 } from "../attachments.js";
 import { checkLink, linkKey, makeLink } from "../blob-links.js";
 import { db, isPgError, PG_UNIQUE_VIOLATION } from "../database.js";
+import { metrics } from "../metrics.js";
 import { authenticate } from "../middleware/auth.js";
+import { mirrorsFor } from "../nests.js";
 
 // Encrypted files of messages: upload, copy (forwarding), download. The
 // client encrypts a file before uploading it and chooses its id; the file
@@ -300,7 +302,13 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
         return reply.status(404).send({ error: NOT_FOUND });
       }
 
-      return reply.header("Cache-Control", "no-store").send(await makeLink(id));
+      // With Ostrich Nest on (nests.ts), links to nests that hold a copy
+      // too; the app checks the file's hash and falls back to this link.
+      const mirrors = await mirrorsFor(readable.rows[0].sha256);
+
+      return reply
+        .header("Cache-Control", "no-store")
+        .send({ ...(await makeLink(id)), ...(mirrors.length > 0 ? { mirrors } : {}) });
     },
   );
 
@@ -362,6 +370,9 @@ function sendFile(
   if (row.sha256) {
     reply.header("X-Content-SHA256", row.sha256.toString("hex"));
   }
+
+  // Next to what nests say they served: the share they carry.
+  metrics.attachmentBytes += row.size;
 
   return reply.send(file);
 }

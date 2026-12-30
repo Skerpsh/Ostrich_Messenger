@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { db } from "../database.js";
 import { metrics } from "../metrics.js";
 import { getBearerToken } from "../middleware/auth.js";
+import { nestSettings, nestStats } from "../nests.js";
 import { sharedState } from "../shared-state.js";
 
 // For the monitoring bot (src/monitor/) on the same server: who is online
@@ -78,6 +79,8 @@ export default async function monitorRoutes(server: FastifyInstance) {
           rssBytes: process.memoryUsage().rss,
         },
         counters: metrics,
+        // Ostrich Nest: nests up now, and what all of them served.
+        ...(nestSettings().enabled ? { nests: await nestStats() } : {}),
       };
     },
   );

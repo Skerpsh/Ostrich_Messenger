@@ -1,0 +1,20 @@
+{
+  "comment": "Ostrich Nest (apps/server/src/nests.ts, Ostrich_Nest's internal/protocol). Link: base64url(Ed25519(server seed, \"ostrich/v1 nest link\" 0 hex(sha256) 0 expires)). Request: base64url(Ed25519(nest seed, \"ostrich/v1 nest request\" 0 METHOD 0 path 0 time 0 hex(sha256(body)))), sent as Authorization: Nest <id>.<time>.<signature>. Check: base64url(Ed25519(nest seed, \"ostrich/v1 nest check\" 0 challenge)).",
+  "server_seed": "o8Hy5NW2l4gSIzRFVmd4iZqrvM3e7/ABEiM0RVZneIk=",
+  "server_public_key": "13tUHzLB5xuoAWggjCWqKFJgrG/OZtIalnUyaLJ+0AI=",
+  "sha256": "f35cf5b361b0eaf7b0c02e75808e260e3f379c4745abe45552ba768e85687749",
+  "expires": 1798675200,
+  "link_message_hex": "6f7374726963682f7631206e657374206c696e6b00663335636635623336316230656166376230633032653735383038653236306533663337396334373435616265343535353262613736386538353638373734390031373938363735323030",
+  "link_signature": "7cmW2A65OVvX8MRq1Gxx2jOaxwQihTIkpXdw4vKrvuJFQ_4WE-wvNY9-1ab3ccmTeSp_QMkO-RCoLce4zx8xAQ",
+  "nest_seed": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+  "nest_public_key": "JUO5L/EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0=",
+  "nest_id": "0b9a3c1e-5d7f-4e2a-8c6b-9f1e2d3c4b5a",
+  "request_method": "POST",
+  "request_path": "/api/nests/heartbeat",
+  "request_time": 1798675200,
+  "request_body": "{\"capacity_bytes\":1000,\"used_bytes\":0,\"served_bytes\":0,\"served_count\":0}",
+  "request_message_hex": "6f7374726963682f7631206e657374207265717565737400504f5354002f6170692f6e657374732f68656172746265617400313739383637353230300066393132623030396262636661346432323538393063343431313961653036313131313162313639653439393435386637663131613561366530623964353865",
+  "request_authorization": "Nest 0b9a3c1e-5d7f-4e2a-8c6b-9f1e2d3c4b5a.1798675200.Z1Gy14fDWDHbB1vBS2Vc_eQKMutmyuVZhQDZ4pfHahU4rt3oos3LXzpuWpPRIOk4TmEQiWiV9-s8k1A4pSp4Bg",
+  "check_challenge": "00112233445566778899aabbccddeeff",
+  "check_signature": "HHbiYM04hMo3h-XvYF5bR3EM-BFkHzTkclxp3Al8m82LsNyZ5t77i-D7w8HSJa4WReThSfrDkScFSqvKYtIYBA"
+}
