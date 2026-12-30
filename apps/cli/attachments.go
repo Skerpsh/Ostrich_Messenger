@@ -93,6 +93,7 @@ func uploadFile(token string, file pickedFile) (attachment, error) {
 
 	id := newMessageID()
 	key, sealed := encryptAttachment(data)
+	hash := attachmentHash(sealed)
 
 	req, err := http.NewRequest(http.MethodPut, attachmentURL(id), bytes.NewReader(sealed))
 	if err != nil {
@@ -101,13 +102,15 @@ func uploadFile(token string, file pickedFile) (attachment, error) {
 
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/octet-stream")
+	// The server refuses a file that arrives otherwise.
+	req.Header.Set("X-Content-SHA256", hash)
 	req.Header.Set("X-Ostrich-Client", "cli")
 
 	if err := doAttachmentRequest(req, nil); err != nil {
 		return attachment{}, err
 	}
 
-	return attachment{ID: id, Key: key, Name: file.name, Mime: file.mime, Size: int64(len(data))}, nil
+	return attachment{ID: id, Key: key, Hash: hash, Name: file.name, Mime: file.mime, Size: int64(len(data))}, nil
 }
 
 // doAttachmentRequest sends a request with the longer timeout; the body
@@ -152,7 +155,7 @@ func serverMessage(body []byte, status int) string {
 	return fmt.Sprintf("request failed: HTTP %d", status)
 }
 
-// downloadFile downloads and decrypts an attachment.
+// downloadFile downloads an attachment, checks its hash and decrypts it.
 func downloadFile(token string, a attachment) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, attachmentURL(a.ID), nil)
 	if err != nil {
@@ -168,7 +171,7 @@ func downloadFile(token string, a attachment) ([]byte, error) {
 		return nil, err
 	}
 
-	return decryptAttachment(sealed, a.Key)
+	return openAttachment(sealed, a.Key, a.Hash)
 }
 
 // copyAttachments copies attachments on the server for forwarding: new

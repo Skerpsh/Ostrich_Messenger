@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -546,6 +547,29 @@ func encryptAttachment(data []byte) (key string, sealed []byte) {
 }
 
 var errBadAttachment = errors.New("the file cannot be decrypted")
+
+// errChangedAttachment: a downloaded file is not the one its message names.
+var errChangedAttachment = errors.New("this file is not the one that was sent, so it was not opened")
+
+// attachmentHash is hex(SHA-256) of an encrypted file exactly as uploaded,
+// the same as the app's; the message carries it next to the key.
+func attachmentHash(sealed []byte) string {
+	sum := sha256.Sum256(sealed)
+
+	return hex.EncodeToString(sum[:])
+}
+
+var attachmentHashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// openAttachment checks a downloaded file against the hash its message
+// carries (none in older messages), then decrypts it.
+func openAttachment(sealed []byte, key, hash string) ([]byte, error) {
+	if hash != "" && attachmentHash(sealed) != hash {
+		return nil, errChangedAttachment
+	}
+
+	return decryptAttachment(sealed, key)
+}
 
 // decryptAttachment decrypts a downloaded file.
 func decryptAttachment(sealed []byte, key string) ([]byte, error) {

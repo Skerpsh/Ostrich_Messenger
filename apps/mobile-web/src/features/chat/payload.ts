@@ -13,6 +13,9 @@ export type Attachment = {
   id: string;
   // base64 of the file key.
   key: string;
+  // hex(SHA-256) of the encrypted file, checked on download; files of
+  // older messages have none.
+  hash?: string;
   name: string;
   mime: string;
   // Bytes, before encryption.
@@ -91,6 +94,7 @@ type WireAttachment = {
   h?: number;
   d?: number;
   v?: string;
+  x?: string;
 };
 type WireLink = { u: string; t: string; d?: string; s?: string; i?: WireAttachment };
 type WireCall = { i: string; o: CallOutcome; d?: number; v?: boolean };
@@ -116,6 +120,7 @@ const wireAttachment = (a: Attachment): WireAttachment => ({
   ...(a.width && a.height ? { w: a.width, h: a.height } : {}),
   ...(a.duration !== undefined ? { d: Math.round(a.duration) } : {}),
   ...(a.waveform ? { v: a.waveform } : {}),
+  ...(a.hash ? { x: a.hash } : {}),
 });
 
 export function encodePayload(payload: Payload): string {
@@ -178,6 +183,8 @@ export function encodePayload(payload: Payload): string {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// hex(SHA-256), as crypto.ts writes it.
+const HASH_RE = /^[0-9a-f]{64}$/;
 
 function readAttachment(value: unknown): Attachment | null {
   const a = value as Partial<WireAttachment> | null;
@@ -203,6 +210,7 @@ function readAttachment(value: unknown): Attachment | null {
     ...(typeof a.w === "number" && typeof a.h === "number" ? { width: a.w, height: a.h } : {}),
     ...(typeof a.d === "number" && Number.isFinite(a.d) && a.d >= 0 ? { duration: a.d } : {}),
     ...(typeof a.v === "string" && a.v.length <= 512 ? { waveform: a.v } : {}),
+    ...(typeof a.x === "string" && HASH_RE.test(a.x) ? { hash: a.x } : {}),
   };
 }
 
