@@ -33,6 +33,8 @@ export struct ChatItem {
     group: bool,
     // The preview is unsent text.
     draft: bool,
+    // Unread messages that mention this account (groups).
+    mentioned: bool,
 }
 
 // A file of a message.
@@ -141,6 +143,9 @@ export global Talk {
     in property <string> pinned-text;
     in property <bool> can-pin;
     callback unpin();
+    // Members whose name starts with the "@name" being typed (groups).
+    in property <[string]> mention-choices;
+    callback mention(string);
 }
 
 // Settings: privacy, the app lock with its wipe and duress PINs, the account.
@@ -507,6 +512,20 @@ component ChatRow inherits Rectangle {
                     color: Theme.muted;
                     overflow: elide;
                     horizontal-stretch: 1;
+                }
+                if chat.mentioned: Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+                    accessible-role: text;
+                    accessible-label: "You were mentioned";
+                    Text {
+                        text: "@";
+                        color: Theme.on-accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
                 }
                 if chat.unread > 0: Rectangle {
                     min-width: 20px;
@@ -1553,6 +1572,31 @@ component ChatScreen inherits Rectangle {
                         LinkButton {
                             text: "Cancel";
                             clicked => { Talk.cancel-reply(); }
+                        }
+                    }
+                    if Talk.mention-choices.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for name in Talk.mention-choices: Rectangle {
+                            height: 26px;
+                            border-radius: 13px;
+                            background: mention-touch.has-hover ? Theme.hover : Theme.panel-alt;
+                            accessible-role: button;
+                            accessible-label: "Mention @" + name;
+                            accessible-action-default => { Talk.mention(name); }
+                            mention-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Talk.mention(name); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: "@" + name;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                     }
                     if Files.picked.length > 0: HorizontalLayout {
