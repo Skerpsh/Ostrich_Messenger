@@ -10,6 +10,9 @@ pub mod api;
 pub mod chain;
 pub mod crypto;
 pub mod group;
+#[cfg(feature = "net")]
+pub mod groups;
+pub mod known;
 pub mod lock;
 pub mod payload;
 #[cfg(feature = "net")]

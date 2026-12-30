@@ -171,3 +171,128 @@ async fn two_accounts_talk_end_to_end() {
     b.logout().await.unwrap();
     assert!(matches!(b.chats().await, Err(ostrich_core::api::ApiError::SessionExpired)));
 }
+
+/// A group as the apps make it: signed members, a key per epoch wrapped for
+/// each of them, messages, adding, a role, renaming, removing with the next
+/// key, and leaving.
+#[tokio::test]
+async fn a_group_end_to_end() {
+    use ostrich_core::chain::Role;
+    use ostrich_core::group;
+    use ostrich_core::groups::{ChainStatus, Me};
+    use ostrich_core::known::KnownKeys;
+
+    let Some(server) = server() else {
+        eprintln!("OSTRICH_E2E_SERVER not set: skipped");
+        return;
+    };
+    let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
+    let mut people = Vec::new();
+    for prefix in ["own", "mem", "new"] {
+        let s = anon.register(&name(prefix), "correct horse battery").await.unwrap();
+        let c = anon.clone().with_token(&s.token);
+        c.set_signing_key(&s.private_key).await.unwrap();
+        people.push((s, c));
+    }
+    let [(own, o), (mem, m), (new, n)] = people.try_into().ok().unwrap();
+    let me_o = Me {
+        id: &own.user.id,
+        private_key: &own.private_key,
+    };
+    let me_m = Me {
+        id: &mem.user.id,
+        private_key: &mem.private_key,
+    };
+    let me_n = Me {
+        id: &new.user.id,
+        private_key: &new.private_key,
+    };
+    let known = KnownKeys::default();
+
+    let member = o.find_user(&mem.user.username).await.unwrap();
+    assert_eq!(member.public_key, crypto::public_key_of(&mem.private_key));
+    let (id, key1) = o.create_group(me_o, "Birds", std::slice::from_ref(&member)).await.unwrap();
+
+    // The member reads the key from the owner, and the name with it.
+    let chat_m = m
+        .chats()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == id)
+        .expect("listed for the member");
+    assert_eq!((chat_m.kind.as_str(), chat_m.key_epoch), ("group", 1));
+    let mut known_m = KnownKeys::default();
+    let got = ostrich_core::groups::unwrap_keys(&id, &m.group_keys(&id).await.unwrap(), me_m, &mut known_m, |_| false);
+    assert!(!got.distrusted && got.known_changed);
+    assert_eq!(*got.keys[&1], *key1);
+    let info = group::decrypt_group_info(&chat_m.encrypted_info, |e| got.keys.get(&e).map(|k| &**k), &id).unwrap();
+    assert_eq!(info.name, "Birds");
+
+    // A message in the group, read by the member.
+    let mid = crypto::new_message_id();
+    let content = group::encrypt_group_message("hello group", &mid, &own.user.id, &key1, 1, &id);
+    o.send_message(
+        &id,
+        &NewMessage {
+            id: mid.clone(),
+            content,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let page = m.messages(&id, None).await.unwrap();
+    let sent = page.messages.iter().find(|x| x.id == mid).unwrap();
+    assert_eq!(
+        group::decrypt_group_message(&sent.content, &sent.id, &sent.sender_id, |e| got.keys.get(&e).map(|k| &**k), &id),
+        Decrypted::Ok("hello group".into())
+    );
+
+    // The signed members check out for both.
+    let (signed, ok) = m.signed_members(me_m, &id, &known_m).await;
+    ok.unwrap();
+    assert_eq!(signed.status, ChainStatus::Ok);
+    assert_eq!(signed.members.len(), 2);
+    assert_eq!(signed.trouble().0, "");
+
+    // The owner adds a third member, makes the second an admin, renames.
+    let chat_o = o.chats().await.unwrap().into_iter().find(|c| c.id == id).unwrap();
+    let newcomer = o.find_user(&new.user.username).await.unwrap();
+    o.add_member(me_o, &chat_o, &key1, &newcomer, &known).await.unwrap();
+    o.set_member_role(me_o, &id, &mem.user.id, Role::Admin, &known).await.unwrap();
+    o.rename_group(&chat_o, &key1, &info, "Ostriches").await.unwrap();
+    let mut known_n = KnownKeys::default();
+    let got_n = ostrich_core::groups::unwrap_keys(&id, &n.group_keys(&id).await.unwrap(), me_n, &mut known_n, |_| false);
+    assert_eq!(*got_n.keys[&1], *key1);
+    let chat_n = n.chats().await.unwrap().into_iter().find(|c| c.id == id).unwrap();
+    assert_eq!(
+        group::decrypt_group_info(&chat_n.encrypted_info, |e| got_n.keys.get(&e).map(|k| &**k), &id)
+            .unwrap()
+            .name,
+        "Ostriches"
+    );
+
+    // The admin removes the newcomer: the owner gets key 2, the newcomer not.
+    let chat_m = m.chats().await.unwrap().into_iter().find(|c| c.id == id).unwrap();
+    let info = group::decrypt_group_info(&chat_m.encrypted_info, |e| got.keys.get(&e).map(|k| &**k), &id).unwrap();
+    let (epoch, key2) = m.remove_member(me_m, &chat_m, &info, &new.user.id, &known_m).await.unwrap();
+    assert_eq!(epoch, 2);
+    let mut known_o = KnownKeys::default();
+    let got_o = ostrich_core::groups::unwrap_keys(&id, &o.group_keys(&id).await.unwrap(), me_o, &mut known_o, |_| false);
+    assert_eq!(*got_o.keys[&2], *key2);
+    assert!(n.group_keys(&id).await.is_err() || n.chats().await.unwrap().iter().all(|c| c.id != id));
+
+    // A key changed since: a key it wrapped is not taken.
+    let mut wrong = KnownKeys::default();
+    wrong.accept(&mem.user.id, &crypto::public_key_of(&new.private_key), "");
+    let got_w = ostrich_core::groups::unwrap_keys(&id, &o.group_keys(&id).await.unwrap(), me_o, &mut wrong, |_| false);
+    assert!(got_w.distrusted && !got_w.keys.contains_key(&2));
+
+    // The owner rotates again, then the admin leaves.
+    let chat_o = o.chats().await.unwrap().into_iter().find(|c| c.id == id).unwrap();
+    let (epoch, _) = o.rotate_key(me_o, &chat_o, &info, &known_o).await.unwrap();
+    assert_eq!(epoch, 3);
+    m.leave_group(me_m, &id).await.unwrap();
+    assert!(m.chats().await.unwrap().iter().all(|c| c.id != id));
+}
