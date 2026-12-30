@@ -306,6 +306,39 @@ copy the folder to another machine now and then, e.g. from your computer:
 rsync -a root@SERVER:/opt/ostrich/apps/server/data/attachments/ ostrich-attachments/
 ```
 
+#### Object storage (optional, off by default)
+
+The files can live in S3-compatible object storage instead (Cloudflare R2,
+Backblaze B2, Hetzner, Scaleway, MinIO, AWS S3 and others): the disk then
+only holds each upload for a moment, and stops being what runs out first.
+Set in the backend's `.env`:
+
+| Variable | Example | |
+|---|---|---|
+| `S3_BUCKET` | `ostrich-files` | Turns object storage on. A bucket used by nothing else |
+| `S3_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` | The provider's S3 address (not needed for AWS) |
+| `S3_REGION` | `auto` | The provider's region name (`auto` by default) |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | A key limited to that bucket |
+| `S3_FORCE_PATH_STYLE` | `true` | Needed by MinIO and some others |
+| `S3_PREFIX` | `attachments/` | Put before each file's name (this by default) |
+
+Then restart the backend. New files go to the bucket; files still on the
+disk keep being served from it. To move them, as the `ostrich` user in
+`/opt/ostrich/apps/server`:
+
+```bash
+npm run attachments:to-s3:prod                    # copy; the disk keeps every file
+npm run attachments:to-s3:prod -- --delete-local  # then remove what the bucket has
+```
+
+It can be stopped and run again, checks every file's size and SHA-256 on
+the way, and leaves alone files the database does not know. Turning object
+storage off again only loses access to the files uploaded meanwhile (move
+them back with `rclone` first). The backend removes from the bucket files
+without a row in the database, so do not share the bucket or prefix with
+another server. The off-site copy in `backup.sh` covers only the disk: with
+object storage, use the provider's versioning or replication instead.
+
 ## Calls: the TURN server
 
 Calls go straight between the two devices when they can reach each other.
