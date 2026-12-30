@@ -40,7 +40,10 @@ Known limitations, by design:
 
 - The server sees metadata: who talks to whom, when (calls included),
   message sizes, IP addresses and profile photos. A call that goes straight
-  between the devices shows each one the other's IP address.
+  between the devices shows each one the other's IP address. Through Tor
+  ([`docs/tor.md`](docs/tor.md)) the server does not see the IP address,
+  and calls ask first, as they cannot go through Tor; the rest of this
+  metadata stays.
 - Inside a group, members share the group key, so a member working with the
   server could make a message look like another member's.
 - Who is in a group is a chain of changes signed by whoever made them (an
