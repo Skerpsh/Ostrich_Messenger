@@ -179,6 +179,8 @@ type groupPhoto struct {
 	ID   string `json:"id"`
 	Key  string `json:"key"`
 	Mime string `json:"mime"`
+	// As an attachment's (attachment.Hash); none in groups' older photos.
+	Hash string `json:"hash,omitempty"`
 }
 
 func groupInfoAAD(chatID string, epoch int) []byte {

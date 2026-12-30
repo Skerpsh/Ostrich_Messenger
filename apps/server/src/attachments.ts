@@ -19,22 +19,23 @@ export const DAILY_UPLOAD_BYTES =
 
 // Records an attachment of `userId`, unless their uploads of the last day
 // would exceed DAILY_UPLOAD_BYTES with it (false then). One at a time per
-// user, so parallel uploads cannot all fit under the same sum.
-export async function insertWithinQuota(id: string, userId: string, size: number) {
+// user, so parallel uploads cannot all fit under the same sum. sha256: of
+// the file as stored (null if unknown: a copy of an older file).
+export async function insertWithinQuota(id: string, userId: string, size: number, sha256: Buffer | null) {
   return withTransaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('upload:' || $1))", [userId]);
 
     const saved = await client.query(
       `
-      INSERT INTO attachments (id, uploader_id, size)
-      SELECT $1, $2, $3::int
+      INSERT INTO attachments (id, uploader_id, size, sha256)
+      SELECT $1, $2, $3::int, $5::bytea
       WHERE (
         SELECT COALESCE(SUM(size), 0) FROM attachments
         WHERE uploader_id = $2 AND created_at > NOW() - INTERVAL '1 day'
       ) + $3::int <= $4::bigint
       RETURNING id
       `,
-      [id, userId, size, DAILY_UPLOAD_BYTES],
+      [id, userId, size, DAILY_UPLOAD_BYTES, sha256],
     );
 
     return saved.rows.length > 0;
@@ -50,6 +51,9 @@ const UNLINKED_TTL = "1 day";
 // Files without a row are removed once they are this old (younger ones may
 // belong to an upload in progress).
 const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+
+// hex(SHA-256), as the apps write it in messages and in X-Content-SHA256.
+export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

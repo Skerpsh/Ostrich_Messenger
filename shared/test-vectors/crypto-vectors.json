@@ -28,6 +28,8 @@
   "attachment_plain": "YXR0YWNobWVudCBieXRlcyDwn5OOIGF0dGFjaG1lbnQgYnl0ZXMg8J+TjiBhdHRhY2htZW50IGJ5dGVzIPCfk44gYXR0YWNobWVudCBieXRlcyDwn5OOIGF0dGFjaG1lbnQgYnl0ZXMg8J+TjiA=",
   "attachment_sealed": "RztROuiUjOl2rvWvsiLV83zNqaEoxY81KAwL4eDFUcwI3efN7Lja/JAmIOr8tArs5yNxii5a9mAOJ8+5Xn4eLua/MzRLaGWRYtMl6745/XwLMQ2O0lRQb1HfAEwJToVknswoVHlZ3XZhiZgIMdKVNnkMJtXd6UeP1hF/fIGnGzu8+ZvHmj7e+5HCerVGOfPxsEcKFPGE",
   "payload_with_attachments": "\u001eostrich1:{\"t\":\"caption\",\"f\":\"carol\",\"a\":[{\"i\":\"6f2b4ad0-8a3e-4c51-9d7b-1e2f3a4b5c6d\",\"k\":\"gyniWIOAD0EF64MYjNzYlamC0bJZ8+RlmfWvYKc0Atc=\",\"n\":\"photo.jpg\",\"m\":\"image/jpeg\",\"s\":110,\"w\":640,\"h\":480}]}",
+  "attachment_sha256": "184d7edce9a8ccb143862df2c2bff857afe9fcb67aba69e376429d17617a66f0",
+  "payload_with_attachment_hash": "\u001eostrich1:{\"t\":\"\",\"a\":[{\"i\":\"6f2b4ad0-8a3e-4c51-9d7b-1e2f3a4b5c6d\",\"k\":\"gyniWIOAD0EF64MYjNzYlamC0bJZ8+RlmfWvYKc0Atc=\",\"n\":\"notes.txt\",\"m\":\"text/plain\",\"s\":110,\"x\":\"184d7edce9a8ccb143862df2c2bff857afe9fcb67aba69e376429d17617a66f0\"}]}",
   "payload_call": "\u001eostrich1:{\"t\":\"📞 Call, 4:12\",\"c\":{\"i\":\"0d9f8e7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f\",\"o\":\"answered\",\"d\":252000}}",
   "payload_video_call": "\u001eostrich1:{\"t\":\"🎥 Missed video call\",\"c\":{\"i\":\"0d9f8e7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f\",\"o\":\"missed\",\"v\":true}}",
   "payload_look": "\u001eostrich1:{\"t\":\"🎨 Set a new wallpaper for the chat\",\"w\":{\"a\":\"teal\",\"p\":\"heads\",\"b\":3}}",

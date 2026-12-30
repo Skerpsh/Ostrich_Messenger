@@ -43,6 +43,8 @@ export async function uploadSealed(
   token: string,
   id: string,
   sealed: Uint8Array,
+  // hex(SHA-256) of sealed: the server refuses a file that arrives otherwise.
+  hash: string,
   _onProgress?: (done: number) => void,
 ) {
   const file = new File(Paths.cache, `upload-${id}`);
@@ -53,7 +55,11 @@ export async function uploadSealed(
     const result = await file.upload(url(id), {
       httpMethod: "PUT",
       uploadType: UploadType.BINARY_CONTENT,
-      headers: { ...headers(token), "Content-Type": "application/octet-stream" },
+      headers: {
+        ...headers(token),
+        "Content-Type": "application/octet-stream",
+        "X-Content-SHA256": hash,
+      },
     });
 
     // 409: uploaded before, the answer got lost.

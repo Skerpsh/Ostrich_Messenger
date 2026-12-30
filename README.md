@@ -242,7 +242,9 @@ flowchart LR
   encrypted with XChaCha20-Poly1305. The chat, sender and message ids are bound in as associated
   data, so the server cannot move, replay or reattribute messages.
 - **Files and voice messages.** Each file has its own random key, which travels inside the
-  encrypted message. A voice message is an audio file, plus its length and waveform.
+  encrypted message together with the SHA-256 of the encrypted file. The apps and the CLI check that
+  hash before decrypting, so whoever serves the file cannot swap it (files of older messages carry
+  no hash and open as before). A voice message is an audio file, plus its length and waveform.
 - **Link previews.** The sender's phone loads the page (so that site sees the sender's IP
   address) and puts its title, description and a small picture inside the encrypted message. The
   server never sees the link. The web app only shows previews: browsers cannot load other sites.
