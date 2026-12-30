@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -157,12 +158,52 @@ func serverMessage(body []byte, status int) string {
 
 // downloadFile downloads an attachment, checks its hash and decrypts it.
 func downloadFile(token string, a attachment) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, attachmentURL(a.ID), nil)
+	sealed, err := fetchSealed(token, a.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	req.Header.Set("Authorization", "Bearer "+token)
+	return openAttachment(sealed, a.Key, a.Hash)
+}
+
+const attachmentNotFound = "Attachment not found"
+
+// fetchSealed downloads an encrypted file through a short-lived link that
+// carries no user id (the server's blob-links.ts), like the app. A server
+// without links (older), or a link that fails, falls back to downloading
+// with the session.
+func fetchSealed(token, id string) ([]byte, error) {
+	var link struct {
+		URL string `json:"url"`
+	}
+
+	err := authorizedGet(token, "/api/attachments/"+url.PathEscape(id)+"/link", &link)
+
+	var apiErr *apiError
+
+	switch {
+	case errors.Is(err, errSessionExpired), errors.As(err, &apiErr) && apiErr.message == attachmentNotFound:
+		return nil, err
+	case err == nil && strings.HasPrefix(link.URL, "/api/blobs/"):
+		if sealed, err := getSealed(serverURL+link.URL, ""); err == nil {
+			return sealed, nil
+		}
+	}
+
+	return getSealed(attachmentURL(id), token)
+}
+
+// getSealed downloads from a URL, with the session if token is set.
+func getSealed(address, token string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
 	req.Header.Set("X-Ostrich-Client", "cli")
 
 	var sealed []byte
@@ -171,7 +212,7 @@ func downloadFile(token string, a attachment) ([]byte, error) {
 		return nil, err
 	}
 
-	return openAttachment(sealed, a.Key, a.Hash)
+	return sealed, nil
 }
 
 // copyAttachments copies attachments on the server for forwarding: new

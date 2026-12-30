@@ -79,11 +79,15 @@ export async function uploadSealed(
   }
 }
 
-export async function downloadSealed(token: string, id: string): Promise<Uint8Array> {
+// link: a full URL that needs no session (see features/chat/attachments.ts).
+export async function downloadSealed(token: string, id: string, link?: string): Promise<Uint8Array> {
   const file = new File(Paths.cache, `download-${id}`);
 
   try {
-    await File.downloadFileAsync(url(id), file, { headers: headers(token), idempotent: true });
+    await File.downloadFileAsync(link ?? url(id), file, {
+      headers: link ? { "X-Ostrich-Client": Platform.OS } : headers(token),
+      idempotent: true,
+    });
     return await file.bytes();
   } catch (e) {
     const status = Number(/\b(\d{3})\b/.exec(String(e))?.[1]);

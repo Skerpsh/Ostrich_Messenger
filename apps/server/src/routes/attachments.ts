@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import crypto from "node:crypto";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { FastifyInstance } from "fastify";
+import { FastifyInstance, FastifyReply } from "fastify";
 import {
   attachmentPath,
   hasRoomFor,
@@ -12,12 +12,16 @@ import {
   PART_SUFFIX,
   SHA256_HEX_RE,
 } from "../attachments.js";
+import { checkLink, linkKey, makeLink } from "../blob-links.js";
 import { db, isPgError, PG_UNIQUE_VIOLATION } from "../database.js";
 import { authenticate } from "../middleware/auth.js";
 
 // Encrypted files of messages: upload, copy (forwarding), download. The
 // client encrypts a file before uploading it and chooses its id; the file
-// is linked to a message when the message is sent (messages.ts).
+// is linked to a message when the message is sent (messages.ts). Downloads
+// go either through the session (GET /api/attachments/:id, older apps) or
+// through a short-lived signed link that carries no user id
+// (blob-links.ts).
 
 const uploadRateLimit = {
   rateLimit: {
@@ -65,6 +69,7 @@ const CAN_READ = `
     )
 `;
 
+const NOT_FOUND = "Attachment not found";
 const ID_TAKEN = "An attachment with this id already exists";
 const OVER_QUOTA = "You have uploaded too much today, try again tomorrow";
 const TOO_LARGE = "The file is too large";
@@ -219,7 +224,7 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       const exists = await access(attachmentPath(source)).then(() => true, () => false);
 
       if (readable.rows.length === 0 || !exists) {
-        return reply.status(404).send({ error: "Attachment not found" });
+        return reply.status(404).send({ error: NOT_FOUND });
       }
 
       const size = readable.rows[0].size as number;
@@ -271,16 +276,93 @@ export default async function attachmentsRoutes(server: FastifyInstance) {
       const file = attachmentPath(id);
 
       if (readable.rows.length === 0 || !(await access(file).then(() => true, () => false))) {
-        return reply.status(404).send({ error: "Attachment not found" });
+        return reply.status(404).send({ error: NOT_FOUND });
       }
 
-      return reply
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Length", String(readable.rows[0].size))
-        // An id always has the same content; only for this user's cache.
-        .header("Cache-Control", "private, max-age=31536000, immutable")
-        .header("X-Content-Type-Options", "nosniff")
-        .send(createReadStream(file));
+      // An id always has the same content; only for this user's cache.
+      return sendFile(reply, file, readable.rows[0], "private, max-age=31536000, immutable");
     },
   );
+
+  // A LINK to download a file the user can read, for a few minutes,
+  // without the session (blob-links.ts).
+  server.get<{ Params: { id: string } }>(
+    "/api/attachments/:id/link",
+    {
+      preHandler: authenticate,
+      config: downloadRateLimit,
+      schema: { params: idParams },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      const readable = await db.query(CAN_READ, [id, request.user.id]);
+
+      if (readable.rows.length === 0) {
+        return reply.status(404).send({ error: NOT_FOUND });
+      }
+
+      return reply.header("Cache-Control", "no-store").send(await makeLink(id));
+    },
+  );
+
+  // The public key that signs links, for whoever checks them (nests, later).
+  server.get("/api/blobs/key", async (_request, reply) =>
+    reply
+      .header("Cache-Control", "public, max-age=3600")
+      .send({ alg: "Ed25519", key: (await linkKey()).raw.toString("base64") }),
+  );
+
+  // DOWNLOAD through a signed link: no session, the link is the permission.
+  server.get<{ Params: { id: string }; Querystring: { e: number; s: string } }>(
+    "/api/blobs/:id",
+    {
+      config: downloadRateLimit,
+      schema: {
+        params: idParams,
+        querystring: {
+          type: "object",
+          required: ["e", "s"],
+          properties: { e: { type: "integer" }, s: { type: "string", maxLength: 128 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { e: expires, s: signature } = request.query;
+
+      if (!checkLink((await linkKey()).publicKey, id, expires, signature)) {
+        return reply.status(403).send({ error: "This download link is not valid or has expired" });
+      }
+
+      const row = (await db.query("SELECT size, sha256 FROM attachments WHERE id = $1", [id])).rows[0];
+      const file = attachmentPath(id);
+
+      if (!row || !(await access(file).then(() => true, () => false))) {
+        return reply.status(404).send({ error: NOT_FOUND });
+      }
+
+      // The link changes every time; nothing to keep it for.
+      return sendFile(reply.header("Referrer-Policy", "no-referrer"), file, row, "private, no-store");
+    },
+  );
+}
+
+// The headers of an encrypted file, and the file.
+function sendFile(
+  reply: FastifyReply,
+  file: string,
+  row: { size: number; sha256: Buffer | null },
+  cacheControl: string,
+) {
+  reply
+    .header("Content-Type", "application/octet-stream")
+    .header("Cache-Control", cacheControl)
+    .header("Content-Length", String(row.size))
+    .header("X-Content-Type-Options", "nosniff");
+
+  if (row.sha256) {
+    reply.header("X-Content-SHA256", row.sha256.toString("hex"));
+  }
+
+  return reply.send(createReadStream(file));
 }
