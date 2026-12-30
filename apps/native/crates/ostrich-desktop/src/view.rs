@@ -11,7 +11,9 @@ use ostrich_core::payload::{self, CallOutcome};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::{ChatItem, MessageItem};
+use crate::{ChatItem, FileItem, MessageItem};
+use ostrich_core::payload::{Attachment, Payload};
+use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 /// The signed-in account, as decryption needs it.
 pub struct Me<'a> {
@@ -64,20 +66,10 @@ pub fn clock(rfc3339: &str) -> String {
         .unwrap_or_default()
 }
 
-fn describe(plain: &str, own: bool) -> (String, String) {
-    let p = payload::decode_payload(plain);
-    let mut files = p
-        .attachments
-        .iter()
-        .map(|a| {
-            if a.duration.is_some() {
-                format!("🎤 Voice message, {}s", a.duration.unwrap_or(0) / 1000)
-            } else {
-                format!("📎 {}", a.name)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+/// The text and the line about a call or a letter; files are shown apart
+/// (file_items).
+fn describe(p: &Payload, own: bool) -> (String, String) {
+    let mut files = String::new();
     if let Some(call) = &p.call {
         let kind = if call.video { "video call" } else { "call" };
         files = match (&call.outcome, own) {
@@ -92,7 +84,7 @@ fn describe(plain: &str, own: bool) -> (String, String) {
     if p.sealed.is_some() {
         files = "✉ A sealed letter".into();
     }
-    let mut text = p.text;
+    let mut text = p.text.clone();
     if !p.forwarded_from.is_empty() {
         text = format!("Forwarded from @{}\n{text}", p.forwarded_from);
     }
@@ -114,8 +106,15 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
     };
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
-            let (text, files) = describe(&plain, own);
-            let shown = if text.trim().is_empty() { files } else { text };
+            let p = payload::decode_payload(&plain);
+            let (text, files) = describe(&p, own);
+            let shown = if !text.trim().is_empty() {
+                text
+            } else if !p.attachments.is_empty() {
+                attachments_label(&p.attachments)
+            } else {
+                files
+            };
             format!("{prefix}{}", shown.lines().next().unwrap_or_default())
         }
         Decrypted::Plain(text) => format!("{prefix}[not encrypted] {text}"),
@@ -154,10 +153,19 @@ pub fn chat_item(me: &Me, chat: &Chat) -> ChatItem {
     }
 }
 
-pub fn message_item(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, status: Option<&str>) -> MessageItem {
+pub fn message_item(
+    me: &Me,
+    chat: &Chat,
+    m: &Message,
+    read_up_to: Option<&str>,
+    status: Option<&str>,
+    files: &Files,
+    to_load: &mut Vec<Attachment>,
+) -> MessageItem {
     let own = m.sender_id == me.id;
     let system = m.kind == "system";
-    let (text, files, warning) = if system {
+    let mut rows = Vec::new();
+    let (text, files_line, warning) = if system {
         let mut text = groups_api::system_text(&m.sender_id, &m.sender_username, &m.content, me.id);
         let unsigned = me.signed.get(&chat.id).is_some_and(|g| g.system_unsigned(&m.content));
         if unsigned {
@@ -175,13 +183,15 @@ pub fn message_item(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>,
     } else {
         match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
             Decrypted::Ok(plain) => {
-                let (text, files) = describe(&plain, own);
+                let p = payload::decode_payload(&plain);
+                let (text, files_line) = describe(&p, own);
+                rows = file_items(&p.attachments, files, to_load);
                 let legacy = if crypto::is_legacy_message(&m.content) {
                     "Older encryption: the server could have moved this message"
                 } else {
                     ""
                 };
-                (text, files, legacy.to_owned())
+                (text, files_line, legacy.to_owned())
             }
             Decrypted::Plain(text) => (text, String::new(), "Not end-to-end encrypted".to_owned()),
             Decrypted::Failed => (crypto::UNREADABLE.to_owned(), String::new(), String::new()),
@@ -209,8 +219,122 @@ pub fn message_item(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>,
         edited: m.edited_at.is_some(),
         status: status.into(),
         warning: warning.into(),
-        files: files.into(),
+        files: files_line.into(),
+        attachments: ModelRc::new(VecModel::from(rows)),
         editable,
         system,
     }
+}
+
+/// A message's payload, if this device can read it.
+pub fn payload_of(me: &Me, chat: &Chat, m: &Message) -> Option<Payload> {
+    match decrypt(me, chat, &m.id, &m.sender_id, &m.content) {
+        Decrypted::Ok(plain) => Some(payload::decode_payload(&plain)),
+        _ => None,
+    }
+}
+
+/// A picture of a message as this device has it so far.
+pub enum Picture {
+    Loading,
+    Ready(SharedPixelBuffer<Rgba8Pixel>),
+    Failed(String),
+}
+
+/// Pictures of messages, decrypted and scaled down for the chat, by file id.
+pub type Files = HashMap<String, Picture>;
+
+pub fn is_image(mime: &str) -> bool {
+    matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/webp")
+}
+
+pub fn is_voice(a: &Attachment) -> bool {
+    a.mime.starts_with("audio/") && a.duration.is_some()
+}
+
+/// "0:07", "12:30".
+pub fn format_duration(ms: i64) -> String {
+    let seconds = (ms.max(0) + 500) / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// "1.2 MB".
+pub fn format_size(bytes: i64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{} KB", (bytes + 512) / 1024)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    }
+}
+
+/// What a message with files says in previews when it has no text.
+pub fn attachments_label(list: &[Attachment]) -> String {
+    match list {
+        [] => String::new(),
+        [a] if is_image(&a.mime) => "🖼 Photo".into(),
+        [a] if is_voice(a) => format!("🎤 Voice message ({})", format_duration(a.duration.unwrap_or(0))),
+        [a] => format!("📎 {}", a.name),
+        _ if list.iter().all(|a| is_image(&a.mime)) => format!("🖼 {} photos", list.len()),
+        _ => format!("📎 {} files", list.len()),
+    }
+}
+
+/// The loudness bars of a voice message, 0-1 each.
+pub fn waveform(base64: &str) -> Vec<f32> {
+    let bytes = crypto::unb64(base64).unwrap_or_default();
+    let bars: Vec<f32> = bytes.iter().map(|b| f32::from(*b) / 255.0).collect();
+    if bars.is_empty() { vec![0.3; 32] } else { bars }
+}
+
+fn file_items(list: &[Attachment], files: &Files, to_load: &mut Vec<Attachment>) -> Vec<FileItem> {
+    list.iter()
+        .map(|a| {
+            let image = is_image(&a.mime);
+            let voice = !image && is_voice(a);
+            let mut item = FileItem {
+                id: a.id.clone().into(),
+                kind: if image {
+                    "image"
+                } else if voice {
+                    "voice"
+                } else {
+                    "file"
+                }
+                .into(),
+                name: a.name.clone().into(),
+                detail: if voice {
+                    format_duration(a.duration.unwrap_or(0))
+                } else {
+                    format_size(a.size)
+                }
+                .into(),
+                ratio: if a.width > 0 && a.height > 0 {
+                    a.height as f32 / a.width as f32
+                } else {
+                    0.75
+                },
+                waveform: if voice {
+                    ModelRc::new(VecModel::from(waveform(&a.waveform)))
+                } else {
+                    ModelRc::default()
+                },
+                ..Default::default()
+            };
+            if image {
+                match files.get(&a.id) {
+                    Some(Picture::Ready(buffer)) => {
+                        item.ratio = buffer.height() as f32 / buffer.width().max(1) as f32;
+                        item.image = Image::from_rgba8(buffer.clone());
+                        item.ready = true;
+                    }
+                    Some(Picture::Failed(e)) => item.failed = e.clone().into(),
+                    Some(Picture::Loading) => {}
+                    None => to_load.push(a.clone()),
+                }
+            }
+            item
+        })
+        .collect()
 }

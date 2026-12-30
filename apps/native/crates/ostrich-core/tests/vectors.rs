@@ -189,6 +189,30 @@ fn attachments() {
     let (k, sealed2) = crypto::encrypt_attachment(&plain);
     assert_eq!(crypto::decrypt_attachment(&sealed2, &k).unwrap(), plain);
     assert!(crypto::decrypt_attachment(&sealed, &k).is_err());
+
+    // The hash the message carries: checked before decrypting, none in older messages.
+    let hash = crypto::attachment_hash(&sealed2);
+    assert!(crypto::is_attachment_hash(&hash));
+    assert_eq!(crypto::open_attachment(&sealed2, &k, &hash).unwrap(), plain);
+    assert_eq!(crypto::open_attachment(&sealed2, &k, "").unwrap(), plain);
+    let mut swapped = sealed2.clone();
+    swapped[30] ^= 1;
+    assert_eq!(crypto::open_attachment(&swapped, &k, &hash), Err(ostrich_core::Error::ChangedFile));
+    let wire = payload::encode_payload(&payload::Payload {
+        text: String::new(),
+        attachments: vec![payload::Attachment {
+            id: "0b9d2a3e-6f1c-4c55-9a51-2d7e0c1b9f00".into(),
+            key: k.clone(),
+            hash: hash.clone(),
+            name: "a".into(),
+            mime: "text/plain".into(),
+            size: 1,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert!(wire.contains(&format!("\"x\":\"{hash}\"")));
+    assert_eq!(payload::decode_payload(&wire).attachments[0].hash, hash);
 }
 
 #[test]

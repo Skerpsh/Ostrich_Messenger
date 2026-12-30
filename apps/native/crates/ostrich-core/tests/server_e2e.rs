@@ -70,12 +70,13 @@ async fn two_accounts_talk_end_to_end() {
 
     // A file and a text, encrypted here.
     let file = "Файл 📎".repeat(100).into_bytes();
-    let (file_id, file_key) = a.upload_attachment(&file).await.unwrap();
+    let up = a.upload_attachment(&file).await.unwrap();
     let body = payload::encode_payload(&Payload {
         text: "Привет, Bob! 🦤".into(),
         attachments: vec![Attachment {
-            id: file_id.clone(),
-            key: file_key,
+            id: up.id.clone(),
+            key: up.key.clone(),
+            hash: up.hash.clone(),
             name: "note.txt".into(),
             mime: "text/plain".into(),
             size: file.len() as i64,
@@ -92,7 +93,7 @@ async fn two_accounts_talk_end_to_end() {
             &NewMessage {
                 id: id.clone(),
                 content,
-                attachments: vec![file_id],
+                attachments: vec![up.id.clone()],
                 ..Default::default()
             },
         )
@@ -121,7 +122,7 @@ async fn two_accounts_talk_end_to_end() {
     let got = payload::decode_payload(&plain);
     assert_eq!(got.text, "Привет, Bob! 🦤");
     assert_eq!(
-        b.download_attachment(&got.attachments[0].id, &got.attachments[0].key)
+        b.download_attachment(&got.attachments[0].id, &got.attachments[0].key, &got.attachments[0].hash)
             .await
             .unwrap(),
         file

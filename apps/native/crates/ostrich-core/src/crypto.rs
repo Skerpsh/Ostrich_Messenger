@@ -421,6 +421,27 @@ pub fn encrypt_attachment(data: &[u8]) -> (String, Vec<u8>) {
     (b64(key.as_ref()), seal(key.as_ref(), ATTACHMENT_AAD, data))
 }
 
+/// The hash of an encrypted file as it is uploaded: hex(SHA-256(sealed)). The
+/// message carries it, and a download is checked against it before
+/// decrypting, so whoever serves the file cannot swap it unnoticed.
+pub fn attachment_hash(sealed: &[u8]) -> String {
+    hex::encode(sha256(sealed))
+}
+
+/// Whether a string is a hash as attachment_hash writes it.
+pub fn is_attachment_hash(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Checks a downloaded file against its message's hash (empty for files of
+/// older messages, which pass), then decrypts it.
+pub fn open_attachment(sealed: &[u8], key: &str, hash: &str) -> Result<Vec<u8>, Error> {
+    if !hash.is_empty() && attachment_hash(sealed) != hash {
+        return Err(Error::ChangedFile);
+    }
+    decrypt_attachment(sealed, key)
+}
+
 pub fn decrypt_attachment(sealed: &[u8], key: &str) -> Result<Vec<u8>, Error> {
     let key = Zeroizing::new(unb64(key)?);
     if key.len() != KEY_LEN {

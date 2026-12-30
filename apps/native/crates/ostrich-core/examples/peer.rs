@@ -1,10 +1,12 @@
 //! A second account for trying a client by hand against a local server:
 //! `cargo run --example peer -- http://localhost:3000 <their username> <text>...`
 //! registers a new account, opens a chat with them and sends each text,
-//! end-to-end encrypted, then prints what they answer for a minute.
+//! end-to-end encrypted, then prints what they answer for a minute. A text
+//! `file:<path>` sends that file instead.
 
 use ostrich_core::api::{Client, ClientConfig, NewMessage};
 use ostrich_core::crypto::{self, Decrypted};
+use ostrich_core::payload::{self, Attachment, Payload};
 use ostrich_core::realtime::{Connection, Event};
 
 #[tokio::main(flavor = "current_thread")]
@@ -26,13 +28,40 @@ async fn main() {
     ws.join(&chat.id).await.unwrap();
     for text in texts {
         let id = crypto::new_message_id();
-        let content = crypto::encrypt_message(text, &id, &me.user.id, &me.private_key, &chat.public_key, &chat.id).unwrap();
+        let mut attachments = Vec::new();
+        let mut plain = text.clone();
+        if let Some(path) = text.strip_prefix("file:") {
+            let bytes = std::fs::read(path).unwrap();
+            let up = client.upload_attachment(&bytes).await.unwrap();
+            let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+            let mime = match name.rsplit('.').next() {
+                Some("jpg" | "jpeg") => "image/jpeg",
+                Some("png") => "image/png",
+                Some("m4a") => "audio/mp4",
+                _ => "application/octet-stream",
+            };
+            attachments.push(up.id.clone());
+            plain = payload::encode_payload(&Payload {
+                attachments: vec![Attachment {
+                    id: up.id,
+                    key: up.key,
+                    hash: up.hash,
+                    name,
+                    mime: mime.into(),
+                    size: bytes.len() as i64,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        let content = crypto::encrypt_message(&plain, &id, &me.user.id, &me.private_key, &chat.public_key, &chat.id).unwrap();
         client
             .send_message(
                 &chat.id,
                 &NewMessage {
                     id,
                     content,
+                    attachments,
                     ..Default::default()
                 },
             )

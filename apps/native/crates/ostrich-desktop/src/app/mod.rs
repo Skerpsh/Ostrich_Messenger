@@ -1,6 +1,7 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod files;
 mod groups;
 mod settings;
 
@@ -14,6 +15,7 @@ use ostrich_core::group::{self as group_crypto, GroupKey};
 use ostrich_core::groups::SignedGroup;
 use ostrich_core::known::KnownKeys;
 use ostrich_core::lock::{AppLock, PinResult};
+use ostrich_core::payload::{self, Payload};
 use ostrich_core::realtime::{Connection, Event};
 use ostrich_core::store::{LocalStore, new_device_key};
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
@@ -71,6 +73,13 @@ struct State {
     away_since: Option<u64>,
     /// Show when online, read receipts (the account's, on the server).
     privacy: (bool, bool),
+    /// Files chosen to go with the next message.
+    picked: Vec<files::Picked>,
+    /// They are being encrypted and uploaded.
+    uploading: bool,
+    /// Pictures of messages, and which came first (the oldest go first).
+    files: view::Files,
+    file_order: std::collections::VecDeque<String>,
 }
 
 impl State {
@@ -214,6 +223,7 @@ impl Controller {
         w.on_lock(move || c.lock_now());
         self.wire_groups(w);
         self.wire_settings(w);
+        self.wire_files(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -439,6 +449,8 @@ impl Controller {
         }
         self.stop_realtime();
         self.close_chat();
+        self.forget_pictures();
+        self.forget_picked();
         self.state.lock().unwrap().away_since = None;
         self.ui(|w| {
             w.set_messages(ModelRc::default());
@@ -453,6 +465,8 @@ impl Controller {
         self.lock().forget();
         self.stop_realtime();
         *self.state.lock().unwrap() = State::default();
+        self.forget_pictures();
+        self.render_picked();
         self.secrets.remove("session");
         self.secrets.remove("device-key");
         let dir = self.store.dir().to_owned();
@@ -480,6 +494,8 @@ impl Controller {
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.stop_realtime();
         *self.state.lock().unwrap() = State::default();
+        self.forget_pictures();
+        self.render_picked();
         self.secrets.remove("session");
         if let Some(acc) = acc {
             self.rt.spawn(async move {
@@ -603,6 +619,7 @@ impl Controller {
             }
             previous
         };
+        self.forget_picked();
         if let Some(tx) = &self.state.lock().unwrap().realtime {
             if let Some(p) = previous.filter(|p| *p != id) {
                 let _ = tx.send(Command::Leave(p));
@@ -789,22 +806,25 @@ impl Controller {
     }
 
     fn render_messages(&self, scroll: bool) {
-        let (items, has_more) = {
-            let s = self.state.lock().unwrap();
-            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
-            let mut items: Vec<MessageItem> = s
-                .messages
-                .iter()
-                .map(|m| view::message_item(&me, chat, m, s.peer_read_at.as_deref(), None))
-                .collect();
-            items.extend(
-                s.pending
-                    .iter()
-                    .map(|p| view::message_item(&me, chat, &p.message, None, Some(if p.failed { "failed" } else { "sending" }))),
-            );
-            (items, s.has_more)
-        };
+        // Built on the window's thread: the rows hold pictures and models.
+        let state = self.state.clone();
+        let c = self.clone();
         self.ui(move |w| {
+            let mut to_load = Vec::new();
+            let (items, has_more) = {
+                let s = state.lock().unwrap();
+                let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+                let mut items: Vec<MessageItem> = s
+                    .messages
+                    .iter()
+                    .map(|m| view::message_item(&me, chat, m, s.peer_read_at.as_deref(), None, &s.files, &mut to_load))
+                    .collect();
+                items.extend(s.pending.iter().map(|p| {
+                    let status = if p.failed { "failed" } else { "sending" };
+                    view::message_item(&me, chat, &p.message, None, Some(status), &s.files, &mut to_load)
+                }));
+                (items, s.has_more)
+            };
             w.set_messages(ModelRc::new(VecModel::from(items)));
             w.set_has_more(has_more);
             if scroll {
@@ -817,6 +837,7 @@ impl Controller {
                     }
                 });
             }
+            c.load_pictures(to_load);
         });
     }
 
@@ -884,40 +905,44 @@ impl Controller {
         let Some(w) = self.window.upgrade() else { return };
         let text = w.get_draft().to_string();
         let text = text.trim_end_matches(['\n', '\r']).to_owned();
-        if text.trim().is_empty() {
-            return;
-        }
         let Some(acc) = self.client() else { return };
-        let (chat, editing, key_changed) = {
+        let (chat, editing, key_changed, has_files, uploading) = {
             let s = self.state.lock().unwrap();
             let Some(chat) = s.open_chat().cloned() else {
                 return;
             };
             let changed = chat.kind == "direct" && s.known.changed(&chat.user_id, &chat.public_key, &chat.signing_key);
-            (chat, s.editing.clone(), changed)
+            (chat, s.editing.clone(), changed, !s.picked.is_empty(), s.uploading)
         };
-        if key_changed {
+        if key_changed || uploading || (text.trim().is_empty() && (editing.is_some() || !has_files)) {
             return;
         }
-        let id = editing.clone().unwrap_or_else(crypto::new_message_id);
-        let content = match self.encrypt_for(&chat, &id, &text) {
-            Ok(c) => c,
-            Err(e) => {
-                w.set_status(e.into());
-                return;
-            }
-        };
-        w.set_draft("".into());
-        w.set_editing("".into());
-        let group = chat.kind == "group";
 
-        if editing.is_some() {
+        if let Some(id) = editing {
+            // The message keeps its files, forwarding and the rest: only the text changes.
+            let mut payload = {
+                let s = self.state.lock().unwrap();
+                let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+                let Some(p) = s.messages.iter().find(|m| m.id == id).and_then(|m| view::payload_of(&me, chat, m)) else {
+                    return;
+                };
+                p
+            };
+            payload.text = text;
+            let plain = payload::encode_payload(&payload);
+            let content = match self.encrypt_for(&chat, &id, &plain) {
+                Ok(c) => c,
+                Err(e) => return w.set_status(e.into()),
+            };
+            w.set_draft("".into());
+            w.set_editing("".into());
             self.state.lock().unwrap().editing = None;
+            let group = chat.kind == "group";
             let c = self.clone();
             self.rt.spawn(async move {
                 let mut result = acc.client.edit_message(&chat.id, &id, &content).await;
                 if group && is_group_key_error(&result) {
-                    match c.encrypt_again(&acc, &chat.id, &id, &text).await {
+                    match c.encrypt_again(&acc, &chat.id, &id, &plain).await {
                         Ok(again) => result = acc.client.edit_message(&chat.id, &id, &again).await,
                         Err(e) => return c.ui(move |w| w.set_status(e.into())),
                     }
@@ -933,6 +958,31 @@ impl Controller {
             return;
         }
 
+        w.set_draft("".into());
+        if has_files {
+            return self.send_files(acc, chat, text);
+        }
+        self.send_payload(
+            acc,
+            chat,
+            Payload {
+                text,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Encrypts a new message for the open chat and sends it, showing it as
+    /// sending until the server has it.
+    fn send_payload(&self, acc: Arc<Account>, chat: Chat, payload: Payload) {
+        let id = crypto::new_message_id();
+        let plain = payload::encode_payload(&payload);
+        let attachments: Vec<String> = payload.attachments.iter().map(|a| a.id.clone()).collect();
+        let content = match self.encrypt_for(&chat, &id, &plain) {
+            Ok(c) => c,
+            Err(e) => return self.ui(move |w| w.set_status(e.into())),
+        };
+        let group = chat.kind == "group";
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default();
@@ -952,11 +1002,12 @@ impl Controller {
             let new = |content: String| NewMessage {
                 id: id.clone(),
                 content,
+                attachments: attachments.clone(),
                 ..Default::default()
             };
             let mut result = acc.client.send_message(&chat.id, &new(content)).await;
             if group && is_group_key_error(&result) {
-                result = match c.encrypt_again(&acc, &chat.id, &id, &text).await {
+                result = match c.encrypt_again(&acc, &chat.id, &id, &plain).await {
                     Ok(again) => {
                         if let Some(p) = c.state.lock().unwrap().pending.iter_mut().find(|p| p.message.id == id) {
                             p.message.content = again.clone();
@@ -1028,6 +1079,16 @@ impl Controller {
         };
         match action.as_str() {
             "Edit" => {
+                // The text as written, without the lines the bubble adds.
+                let text = {
+                    let s = self.state.lock().unwrap();
+                    let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+                    s.messages
+                        .iter()
+                        .find(|m| m.id == id)
+                        .and_then(|m| view::payload_of(&me, chat, m))
+                        .map(|p| p.text)
+                };
                 if let Some(text) = text {
                     self.state.lock().unwrap().editing = Some(id.clone());
                     w.set_editing(id.into());
