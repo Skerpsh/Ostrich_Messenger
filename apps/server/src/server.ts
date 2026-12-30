@@ -26,6 +26,7 @@ import monitorRoutes from "./routes/monitor.js";
 import callsRoutes from "./routes/calls.js";
 import settingsRoutes from "./routes/settings.js";
 import roomsRoutes from "./routes/rooms.js";
+import nestsRoutes from "./routes/nests.js";
 import { ensureRooms, leaveInactive } from "./rooms.js";
 import { cleanupAttachments, ensureAttachmentsDir } from "./attachments.js";
 import { listenForEvents } from "./realtime.js";
@@ -258,6 +259,7 @@ const start = async () => {
     await server.register(callsRoutes);
     await server.register(settingsRoutes);
     await server.register(roomsRoutes);
+    await server.register(nestsRoutes);
 
     await ensureAttachmentsDir();
     await ensureRooms();

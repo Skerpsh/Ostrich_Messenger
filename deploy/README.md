@@ -339,6 +339,28 @@ without a row in the database, so do not share the bucket or prefix with
 another server. The off-site copy in `backup.sh` covers only the disk: with
 object storage, use the provider's versioning or replication instead.
 
+#### Volunteer nests (Ostrich Nest, optional, off by default)
+
+[Ostrich Nest](https://github.com/Skerpsh/Ostrich_Nest) nodes keep copies of
+the encrypted files and serve them to the apps, so downloads do not all come
+from this server. The originals always stay here (on the disk or in object
+storage); a nest only takes download traffic, and the apps fall back to
+this server whenever a nest fails. Set in the backend's `.env`:
+
+| Variable | Example | |
+|---|---|---|
+| `NESTS` | `on` | Turns it on. Without it the routes do not exist and nothing changes |
+| `NEST_JOIN_TOKEN` | a long random string | Only nests given it can register (recommended while there are few) |
+| `NEST_COPIES` | `2` | How many nests get each file |
+| `NEST_MAX_AGE_DAYS` | `30` | Only files at most this old go to nests |
+| `NEST_ALLOW_PRIVATE` | `1` | Only for trying it locally: nests over `http://` and on private addresses |
+
+Then run the migrations and restart the backend. The backend connects to each
+nest's public address (`/nest/v1/check`) before it gives it work, so the
+server must be able to make outgoing HTTPS connections. `/api/internal/stats`
+then shows `nests` (live, registered, and what they served) next to
+`counters.attachmentBytes` (what this server served).
+
 ## Calls: the TURN server
 
 Calls go straight between the two devices when they can reach each other.
