@@ -157,6 +157,11 @@ export global Talk {
     in property <string> pinned-text;
     in property <bool> can-pin;
     callback unpin();
+    // The next message is sealed until seal-at (local "2027-01-31 18:00").
+    in-out property <bool> sealing;
+    in-out property <string> seal-at;
+    in-out property <bool> surprise;
+    callback start-seal();
     // Members whose name starts with the "@name" being typed (groups).
     in property <[string]> mention-choices;
     callback mention(string);
@@ -1999,6 +2004,34 @@ component ChatScreen inherits Rectangle {
                             clicked => { Talk.cancel-reply(); }
                         }
                     }
+                    if Talk.sealing && root.editing == "": HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                        }
+                        Text {
+                            text: "Sealed letter: opens at";
+                            color: Theme.text-soft;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            width: 160px;
+                            text <=> Talk.seal-at;
+                            accessible-label: "Opens at, as 2027-01-31 18:00";
+                        }
+                        CheckBox {
+                            text: "Surprise";
+                            checked <=> Talk.surprise;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        LinkButton {
+                            text: "Cancel";
+                            clicked => { Talk.sealing = false; }
+                        }
+                    }
                     if Talk.mention-choices.length > 0: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
@@ -2131,6 +2164,25 @@ component ChatScreen inherits Rectangle {
                                 text: "📎";
                                 font-size: 20px;
                                 color: Theme.muted;
+                            }
+                        }
+                        if root.editing == "" && !Talk.sealing: Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 20px;
+                            background: seal-touch.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: "Send as a sealed letter";
+                            accessible-action-default => { Talk.start-seal(); }
+                            seal-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                enabled: !Groups.key-changed;
+                                clicked => { Talk.start-seal(); }
+                            }
+                            Text {
+                                text: "🔒";
+                                font-size: 18px;
                             }
                         }
                         composer := TextEdit {
