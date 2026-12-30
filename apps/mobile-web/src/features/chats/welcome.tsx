@@ -1,8 +1,7 @@
 import { useState } from "react";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
-import { Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import QrCode from "@/ui/qr-code";
 import type { IconName } from "@/ui/icon-button";
 import Reveal from "@/ui/reveal";
@@ -13,9 +12,12 @@ import { openSavedChat } from "@/api/api";
 import { useIsWide } from "@/ui/layout";
 import { profileLink } from "@/api/links";
 import { radius } from "@/ui/colors";
+import { useDuress } from "@/features/lock/duress";
+import { shareProfileLink } from "./share-profile";
 
-// The first thing a new account sees instead of an empty list: how to find
-// someone, how to be found, and what else there is to start with.
+// The first thing a new account sees, until it has a chat with someone
+// (Saved messages alone does not count): how to bring a friend in, how to
+// find one, and where to talk right away.
 export default function Welcome({ onFindFriend }: { onFindFriend: () => void }) {
   const router = useRouter();
   const { colors } = useAppTheme();
@@ -23,7 +25,10 @@ export default function Welcome({ onFindFriend }: { onFindFriend: () => void }) 
   const user = useCurrentUser();
   const { withToken } = useAuth();
   const { reload } = useChats();
-  const [showQr, setShowQr] = useState(false);
+  // Opened with the duress PIN: the rooms are not mentioned (chat-list.tsx).
+  const safe = useDuress();
+  // Most friends are not on Ostrich yet: the invite comes first, open.
+  const [showQr, setShowQr] = useState(true);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,20 +42,10 @@ export default function Welcome({ onFindFriend }: { onFindFriend: () => void }) 
     wide ? router.replace(path) : router.push(path);
 
   const share = async () => {
-    const shareable = Platform.OS !== "web" || (typeof navigator !== "undefined" && "share" in navigator);
-
-    if (shareable) {
-      try {
-        await Share.share(Platform.OS === "ios" ? { url: link } : { message: link });
-        return;
-      } catch {
-        // Closed, or not allowed here: copy it instead.
-      }
+    if ((await shareProfileLink(link)) === "copied") {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     }
-
-    await Clipboard.setStringAsync(link);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
   };
 
   const openSaved = async () => {
@@ -74,16 +69,9 @@ export default function Welcome({ onFindFriend }: { onFindFriend: () => void }) 
 
       <View style={[styles.card, { backgroundColor: colors.panel }]}>
         <Step
-          icon="search"
-          title="Find a friend"
-          text="Type their exact @username in the search"
-          onPress={onFindFriend}
-        />
-        <View style={[styles.divider, { backgroundColor: colors.line }]} />
-        <Step
-          icon="qr-code-outline"
-          title="Share your profile"
-          text="A friend scans the code or opens the link to message you"
+          icon="person-add-outline"
+          title="Invite a friend"
+          text="They scan the code or open the link, and can message you right away"
           expanded={showQr}
           onPress={() => setShowQr((open) => !open)}
         />
@@ -112,6 +100,24 @@ export default function Welcome({ onFindFriend }: { onFindFriend: () => void }) 
             </View>
           ) : null}
         </Reveal>
+        <View style={[styles.divider, { backgroundColor: colors.line }]} />
+        <Step
+          icon="search"
+          title="Find a friend on Ostrich"
+          text="Type their exact @username in the search"
+          onPress={onFindFriend}
+        />
+        {safe ? null : (
+          <>
+            <View style={[styles.divider, { backgroundColor: colors.line }]} />
+            <Step
+              icon="glasses-outline"
+              title="Talk in anonymous rooms"
+              text="Public chats with other people on Ostrich, under any name you choose"
+              onPress={() => go("/chats/rooms")}
+            />
+          </>
+        )}
         <View style={[styles.divider, { backgroundColor: colors.line }]} />
         <Step
           icon="bookmark-outline"
