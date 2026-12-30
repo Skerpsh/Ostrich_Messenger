@@ -58,6 +58,14 @@ notes from the commits since the last tag.
 to the web app: Ostrich's site for the default server, the server's own address for another
 one, or `OSTRICH_WEB` when set.
 
+`OSTRICH_TOR=1 ./ostrich` connects through Tor (the Tor service's
+127.0.0.1:9050; `OSTRICH_TOR=127.0.0.1:9150` for Tor Browser's): the
+server, the websocket, files and the update check all go through it, and
+the names are looked up by Tor, so nothing goes around it. With Tor not
+running nothing connects. Add `OSTRICH_SERVER=http://<onion address>` to
+stay inside Tor all the way (a new login for that address). See
+[`docs/tor.md`](../../docs/tor.md).
+
 Preferences (colors, theme, accent color, bell) and the contacts' keys seen
 so far are kept in `~/.config/ostrich/`.
 
