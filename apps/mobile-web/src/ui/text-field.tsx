@@ -15,6 +15,8 @@ type TextFieldProps = TextInputProps & {
   label?: string;
   // Small text under the field.
   hint?: string;
+  // The value was refused: the border shows it, also while focused.
+  invalid?: boolean;
   ref?: Ref<TextInputInstance>;
 };
 
@@ -26,6 +28,7 @@ export const noWebOutline =
 export default function TextField({
   label,
   hint,
+  invalid = false,
   style,
   ref,
   onFocus,
@@ -58,11 +61,12 @@ export default function TextField({
           {
             color: colors.text,
             backgroundColor: colors.panelAlt,
-            borderColor: focused ? colors.accent : "transparent",
+            borderColor: invalid ? colors.danger : focused ? colors.accent : "transparent",
           },
           noWebOutline,
           style,
         ]}
+        aria-invalid={invalid || undefined}
         {...props}
       />
       {hint ? (

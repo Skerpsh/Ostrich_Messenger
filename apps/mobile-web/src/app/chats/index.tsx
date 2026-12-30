@@ -7,6 +7,7 @@ import ChatList, { focusChatSearch } from "@/features/chats/chat-list";
 import Welcome from "@/features/chats/welcome";
 import { useCurrentUser } from "@/features/auth/auth";
 import { useChats } from "@/features/chats/chats";
+import { isNewcomer } from "@/features/chats/newcomer";
 import { useAppTheme } from "@/ui/theme";
 import { useIsWide } from "@/ui/layout";
 import { radius } from "@/ui/colors";
@@ -37,8 +38,8 @@ function NoChatSelected() {
     return null;
   }
 
-  // No chats yet: how to start.
-  if (chats?.length === 0) {
+  // No chat with anyone yet: how to start.
+  if (chats && isNewcomer(chats)) {
     return (
       <ScrollView contentContainerStyle={styles.welcome}>
         <Welcome onFindFriend={focusChatSearch} />
