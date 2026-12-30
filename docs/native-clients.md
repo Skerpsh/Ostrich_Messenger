@@ -133,7 +133,7 @@ it until it can use it too).
 | Core: encryption, groups, signed members, recovery, payloads, settings | done, matches the shared vectors |
 | Core: sealed letters | done, opens letters sealed by the app and by the CLI |
 | Core: app lock, wipe and duress PINs | done (same records and rules as the app); the made-up settings of duress come with the UI |
-| Core: HTTP API and websocket | sign-in, chats, messages, files, settings, signing key; tested against the server |
+| Core: HTTP API and websocket | sign-in, chats, messages, files (hashes and short-lived links as the server's next version has them; older servers work as before), settings, signing key; tested against the server |
 | Core: offline cache and outbox | not yet |
 | Calls | engine checked (audio, Linux); not wired to the app |
 | Desktop app: sign-in | log in, register (the OstrichID shown once), the session in the system keyring, log out; QR login not yet |
@@ -142,7 +142,9 @@ it until it can use it too).
 | Desktop app: settings | privacy (online, read receipts), app lock: PIN on, change, off, lock in the background (window hidden or minimized), wipe PIN, wipe after 10 wrong PINs, "Head in the sand" with safe chats and the silent alert (sent once each time the duress PIN opens the app; then Settings shows a plain app lock), log out, log out on all devices, About |
 | Desktop app: groups | read and write with the group's keys, new keys when someone leaves, the server's notes about the group checked against the signed members, make a group, add, remove, roles, rename, new key, leave; checked by hand with the current app both ways |
 | Desktop app: safety codes | the code of a direct chat; a contact's changed key stops writing until the codes are compared |
-| Desktop app: files, replies, reactions | not yet: files show as a line of text |
+| Desktop app: files and photos | choose files (up to 10, 25 MB each) with the system's file dialog (on Linux through the desktop portal), encrypt and upload with the hash the message carries, photos shown in the chat and large, files saved where asked; downloads checked against the hash and fetched through short-lived links where the server gives them, with the session otherwise; checked by hand with the current app both ways |
+| Desktop app: voice messages | not yet: shown as a file that can be saved |
+| Desktop app: replies, reactions, forwarding | not yet |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

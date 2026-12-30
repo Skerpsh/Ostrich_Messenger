@@ -33,6 +33,50 @@ export struct ChatItem {
     group: bool,
 }
 
+// A file of a message.
+export struct FileItem {
+    id: string,
+    // "image", "voice" or "file".
+    kind: string,
+    name: string,
+    // Its size, or a voice message's length.
+    detail: string,
+    // Pictures: shown once decrypted (ready), or why not (failed).
+    image: image,
+    ready: bool,
+    failed: string,
+    // Height over width.
+    ratio: float,
+    // Voice messages: loudness bars, 0-1.
+    waveform: [float],
+    playing: bool,
+    // Played so far, 0-1.
+    position: float,
+}
+
+// A file chosen to go with the next message.
+export struct PickedItem {
+    name: string,
+    detail: string,
+}
+
+// Files of messages: the ones chosen to send, and the photo viewer.
+export global Files {
+    in property <[PickedItem]> picked;
+    in property <bool> uploading;
+    in property <string> progress;
+    in property <image> viewer;
+    in property <string> viewer-name;
+    in property <string> viewer-message;
+    in property <string> viewer-file;
+    in property <string> viewer-error;
+    callback attach();
+    callback remove(int);
+    // A message's id and a file's id.
+    callback open(string, string);
+    callback save(string, string);
+}
+
 export struct MessageItem {
     id: string,
     mine: bool,
@@ -44,7 +88,9 @@ export struct MessageItem {
     status: string,
     // Not encrypted, or could not be decrypted.
     warning: string,
+    // A call or a sealed letter, said in a line.
     files: string,
+    attachments: [FileItem],
     // Own, sent message that can be edited and deleted.
     editable: bool,
     // Written by the server about a group (someone joined, left...).
@@ -335,11 +381,13 @@ component LockScreen inherits Rectangle {
         }
         HorizontalLayout {
             alignment: center;
-            LineEdit {
+            pin-field := LineEdit {
                 width: 160px;
                 input-type: InputType.password;
                 horizontal-alignment: center;
                 text <=> root.pin;
+                // The PIN can be typed straight away.
+                init => { self.focus(); }
                 accessible-label: "PIN";
                 accepted => { root.submit(); }
                 edited => { if (self.text.character-count >= 4) { root.submit(); } }
@@ -437,6 +485,81 @@ component ChatRow inherits Rectangle {
     }
 }
 
+// A file in a bubble: a picture, a voice message or a file to save.
+component FileRow inherits VerticalLayout {
+    in property <FileItem> file;
+    in property <string> message-id;
+    in property <length> room;
+    if file.kind == "image": Rectangle {
+        width: min(root.room, 320px);
+        height: clamp(self.width * file.ratio, 60px, 420px);
+        border-radius: 8px;
+        clip: true;
+        background: Theme.panel-alt;
+        accessible-role: button;
+        accessible-label: "Photo " + file.name;
+        accessible-action-default => { Files.open(root.message-id, file.id); }
+        if file.ready: Image {
+            width: parent.width;
+            height: parent.height;
+            source: file.image;
+            image-fit: cover;
+        }
+        if !file.ready: Text {
+            text: file.failed != "" ? file.failed : "Decrypting…";
+            color: file.failed != "" ? Theme.danger : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Files.open(root.message-id, file.id); }
+        }
+    }
+    if file.kind != "image": Rectangle {
+        min-width: 200px;
+        border-radius: 8px;
+        background: touch.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: (file.kind == "voice" ? "Voice message, " : "File ") + file.name + ", " + file.detail + ". Save";
+        accessible-action-default => { Files.save(root.message-id, file.id); }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Files.save(root.message-id, file.id); }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            padding: 4px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.accent;
+                Text {
+                    text: file.kind == "voice" ? "🎤" : "📄";
+                    font-size: 16px;
+                    color: Theme.on-accent;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: file.kind == "voice" ? "Voice message" : file.name;
+                    color: Theme.text;
+                    overflow: elide;
+                    font-size: 13px;
+                }
+                Text {
+                    text: file.detail + " · Save";
+                    color: Theme.muted;
+                    font-size: 11px;
+                }
+            }
+        }
+    }
+}
+
 component Bubble inherits HorizontalLayout {
     in property <MessageItem> message;
     in property <length> bubble-max;
@@ -481,6 +604,11 @@ component Bubble inherits HorizontalLayout {
                 text: message.warning;
                 color: Theme.danger;
                 font-size: 12px;
+            }
+            for file in message.attachments: FileRow {
+                file: file;
+                message-id: message.id;
+                room: root.bubble-max - 20px;
             }
             if message.files != "": Text {
                 text: message.files;
@@ -589,6 +717,62 @@ component SafetyDialog inherits Dialog {
         text: "The codes are the same";
         clicked => { Groups.accept-key(); }
     }
+}
+
+// A photo of a message, large, over the window.
+component PhotoViewer inherits Rectangle {
+    background: #000000e0;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                Groups.overlay = "";
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        clicked => { Groups.overlay = ""; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 16px;
+            Text {
+                text: Files.viewer-name;
+                color: #ffffff;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            LinkButton {
+                text: "Save";
+                clicked => { Files.save(Files.viewer-message, Files.viewer-file); }
+            }
+            LinkButton {
+                text: "Close";
+                clicked => { Groups.overlay = ""; }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: Files.viewer;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: Files.viewer-name;
+            }
+            if Files.viewer.width == 0: Text {
+                text: Files.viewer-error != "" ? Files.viewer-error : "Decrypting…";
+                color: Files.viewer-error != "" ? Theme.danger : #ffffffb0;
+            }
+        }
+    }
+    init => { keys.focus(); }
 }
 
 component MemberRow inherits Rectangle {
@@ -1091,6 +1275,48 @@ component ChatScreen inherits Rectangle {
                             clicked => { root.cancel-edit(); }
                         }
                     }
+                    if Files.picked.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for file[index] in Files.picked: Rectangle {
+                            border-radius: 8px;
+                            background: Theme.panel-alt;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 4px;
+                                spacing: 6px;
+                                Text {
+                                    text: file.name + " · " + file.detail;
+                                    color: Theme.text-soft;
+                                    font-size: 12px;
+                                    max-width: 220px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                if !Files.uploading: Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    accessible-role: button;
+                                    accessible-label: "Remove " + file.name;
+                                    accessible-action-default => { Files.remove(index); }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Files.remove(index); }
+                                    }
+                                    Text {
+                                        text: "✕";
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if Files.progress != "": Text {
+                        text: Files.progress;
+                        color: Theme.muted;
+                        font-size: 12px;
+                    }
                     if Groups.key-changed: Text {
                         text: "Writing waits until you compare the safety code.";
                         color: Theme.danger;
@@ -1098,6 +1324,26 @@ component ChatScreen inherits Rectangle {
                     }
                     HorizontalLayout {
                         spacing: 8px;
+                        if root.editing == "": Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 20px;
+                            background: attach-touch.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: "Attach files";
+                            accessible-action-default => { Files.attach(); }
+                            attach-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                enabled: !Groups.key-changed && !Files.uploading;
+                                clicked => { Files.attach(); }
+                            }
+                            Text {
+                                text: "📎";
+                                font-size: 20px;
+                                color: Theme.muted;
+                            }
+                        }
                         composer := TextEdit {
                             enabled: !Groups.key-changed;
                             height: 64px;
@@ -1117,7 +1363,7 @@ component ChatScreen inherits Rectangle {
                             width: 88px;
                             y: (parent.height - self.height) / 2;
                             text: root.editing != "" ? "Save" : "Send";
-                            enabled: root.draft != "" && !Groups.key-changed;
+                            enabled: (root.draft != "" || (Files.picked.length > 0 && root.editing == "")) && !Groups.key-changed && !Files.uploading;
                             clicked => { root.send(); }
                         }
                     }
@@ -1130,6 +1376,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "safety": SafetyDialog { }
     if Groups.overlay == "group": GroupDialog { }
     if Groups.overlay == "settings": SettingsDialog { }
+    if Groups.overlay == "photo": PhotoViewer { }
 }
 
 export component AppWindow inherits Window {

@@ -36,6 +36,14 @@ pub enum ApiError {
 
 pub type Result<T> = std::result::Result<T, ApiError>;
 
+/// A file uploaded for a message: what its payload carries besides the name.
+#[derive(Debug, Clone)]
+pub struct Uploaded {
+    pub id: String,
+    pub key: String,
+    pub hash: String,
+}
+
 /// How this client reaches the server.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -547,31 +555,81 @@ impl Client {
         Ok(body.to_vec())
     }
 
-    /// Encrypts and uploads a file under a new id: the id and the key for the
-    /// message's payload.
-    pub async fn upload_attachment(&self, data: &[u8]) -> Result<(String, String)> {
+    /// Encrypts and uploads a file under a new id.
+    pub async fn upload_attachment(&self, data: &[u8]) -> Result<Uploaded> {
         let id = crypto::new_message_id();
         let (key, sealed) = crypto::encrypt_attachment(data);
+        let hash = crypto::attachment_hash(&sealed);
         let resp = self
             .attachment_request(Method::PUT, &id)
             .header("Content-Type", "application/octet-stream")
+            // The server refuses a file that arrives otherwise (older servers ignore it).
+            .header("X-Content-SHA256", &hash)
             .body(sealed)
             .send()
             .await
             .map_err(|e| ApiError::Network(e.to_string()))?;
-        Self::attachment_response(resp).await?;
-        Ok((id, key))
+        match Self::attachment_response(resp).await {
+            // Uploaded before, the answer got lost.
+            Err(ApiError::Server { status: 409, .. }) | Ok(_) => Ok(Uploaded { id, key, hash }),
+            Err(e) => Err(e),
+        }
     }
 
-    /// Downloads and decrypts a file of a message.
-    pub async fn download_attachment(&self, id: &str, key: &str) -> Result<Vec<u8>> {
+    /// Copies a file this account can read under a new id (forwarding): same
+    /// key and hash.
+    pub async fn copy_attachment(&self, id: &str) -> Result<String> {
+        let new_id = crypto::new_message_id();
+        let path = format!("/api/attachments/{}/copy", path_escape(id));
+        self.post::<Value>(&path, json!({ "id": new_id })).await?;
+        Ok(new_id)
+    }
+
+    /// Downloads a file of a message, checks it against the message's hash
+    /// (empty for older messages) and decrypts it.
+    pub async fn download_attachment(&self, id: &str, key: &str, hash: &str) -> Result<Vec<u8>> {
+        let sealed = self.download_sealed(id).await?;
+        Ok(crypto::open_attachment(&sealed, key, hash)?)
+    }
+
+    /// Through a short-lived link that carries no user id, where the server
+    /// gives one; otherwise, or when the link fails, with the session.
+    async fn download_sealed(&self, id: &str) -> Result<Vec<u8>> {
+        let path = format!("/api/attachments/{}/link", path_escape(id));
+        match self.get::<Value>(&path).await {
+            Ok(link) => {
+                if let Some(url) = link.get("url").and_then(Value::as_str).filter(|u| u.starts_with("/api/blobs/")) {
+                    let sent = self
+                        .http
+                        .get(format!("{}{url}", self.config.server))
+                        .timeout(ATTACHMENT_TIMEOUT)
+                        .header("X-Ostrich-Client", &self.config.client_name)
+                        .send()
+                        .await;
+                    if let Ok(resp) = sent
+                        && let Ok(bytes) = Self::attachment_response(resp).await
+                    {
+                        return Ok(bytes);
+                    }
+                }
+            }
+            Err(e @ ApiError::SessionExpired) => return Err(e),
+            Err(ApiError::Server { status: 404, message, .. }) if message == "Attachment not found" => {
+                return Err(ApiError::Server {
+                    status: 404,
+                    code: String::new(),
+                    message,
+                });
+            }
+            // An older server has no links.
+            Err(_) => {}
+        }
         let resp = self
             .attachment_request(Method::GET, id)
             .send()
             .await
             .map_err(|e| ApiError::Network(e.to_string()))?;
-        let sealed = Self::attachment_response(resp).await?;
-        Ok(crypto::decrypt_attachment(&sealed, key)?)
+        Self::attachment_response(resp).await
     }
 
     /// The websocket address of this server.

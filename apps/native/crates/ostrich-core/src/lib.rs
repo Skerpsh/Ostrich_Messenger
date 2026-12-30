@@ -32,6 +32,8 @@ pub enum Error {
     BadGroupKey,
     #[error("the file cannot be decrypted")]
     BadAttachment,
+    #[error("this file is not the one that was sent, so it was not opened")]
+    ChangedFile,
     #[error("malformed data")]
     Malformed,
     #[error("{0}")]

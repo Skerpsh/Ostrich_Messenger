@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use crate::crypto;
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -22,6 +23,9 @@ static LINK_URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^https?:
 pub struct Attachment {
     pub id: String,
     pub key: String,
+    /// hex(SHA-256) of the encrypted file, checked on download; empty for
+    /// files of older messages.
+    pub hash: String,
     /// As the sender gave them: shown, never used as a path without cleaning.
     pub name: String,
     pub mime: String,
@@ -105,6 +109,8 @@ struct WireAttachment {
     d: Option<i64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     v: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    x: String,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -187,6 +193,7 @@ fn to_wire(a: &Attachment) -> WireAttachment {
         h: if sized { a.height } else { 0 },
         d: a.duration,
         v: a.waveform.clone(),
+        x: a.hash.clone(),
     }
 }
 
@@ -201,6 +208,7 @@ fn from_wire(a: WireAttachment) -> Option<Attachment> {
         height: a.h,
         duration: a.d.filter(|d| *d >= 0),
         waveform: a.v,
+        hash: if crypto::is_attachment_hash(&a.x) { a.x } else { String::new() },
     })
 }
 
