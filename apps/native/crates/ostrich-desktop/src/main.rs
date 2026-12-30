@@ -1,0 +1,54 @@
+//! Ostrich for Windows and Linux, native: the window (Slint, ui/app.slint) on
+//! the main thread, the network and the encryption (ostrich-core) on a tokio
+//! runtime, the session in the system's keyring.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod secrets;
+mod view;
+
+slint::include_modules!();
+
+use slint::ComponentHandle as _;
+
+fn main() -> Result<(), slint::PlatformError> {
+    let started = std::time::Instant::now();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("the runtime starts");
+    // Slint's own software renderer unless SLINT_BACKEND says otherwise
+    // (winit-femtovg for OpenGL): measured in docs/native-clients.md, it
+    // starts faster and takes far less memory than loading a GL driver, and
+    // needs none, which matters on old machines and virtual ones.
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .renderer_name("software".into())
+            .select()?;
+    }
+    let window = AppWindow::new()?;
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    // No tray (a desktop without one): closing the window then quits.
+    let tray = AppTray::new().ok();
+    if tray.is_none() {
+        window.window().on_close_requested(|| {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    let controller = app::Controller::new(&window, tray.as_ref(), runtime.handle().clone());
+    controller.start();
+    if std::env::var_os("OSTRICH_STARTUP_TIMING").is_some() {
+        eprintln!("window ready after {:?}", started.elapsed());
+    }
+    if hidden {
+        // In the tray only, until it is opened from there.
+        slint::run_event_loop_until_quit()
+    } else {
+        window.show()?;
+        slint::run_event_loop_until_quit()
+    }
+}

@@ -27,9 +27,23 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # The desktop app's window (fonts, keyboard) on Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # The desktop app as a release build, to try it before any installer
+      # exists: an unsigned build of this commit, kept for a week.
+      - run: cargo build --release --locked -p ostrich-desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ostrich-desktop-${{ runner.os }}
+          path: |
+            apps/native/target/release/ostrich-desktop
+            apps/native/target/release/ostrich-desktop.exe
+          if-no-files-found: error
+          retention-days: 7
 
   # The core against the real server: two accounts register, log in, open a
   # chat and exchange an encrypted message and file over HTTP and the
