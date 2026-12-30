@@ -1,0 +1,583 @@
+//! The server's HTTP API, the same calls as `apps/mobile-web/src/api/api.ts`
+//! and `apps/cli/api.go`. Everything the server sees here is encrypted on this
+//! device first (see [`crate::crypto`]); the OstrichID itself is never sent.
+
+use std::time::Duration;
+
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::crypto::{self, KeyMaterial, PrivateKey};
+
+/// Ostrich's own server.
+pub const DEFAULT_SERVER: &str = "https://ostrich-messenger.online";
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Message history (up to 500 messages, encrypted) fits easily.
+const MAX_RESPONSE: usize = 16 << 20;
+const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("session expired, please log in again")]
+    SessionExpired,
+    /// The server's own answer: its message and, for some, a code.
+    #[error("{message}")]
+    Server { status: u16, code: String, message: String },
+    #[error("server connection failed: {0}")]
+    Network(String),
+    #[error("invalid server response: {0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Crypto(#[from] crate::Error),
+}
+
+pub type Result<T> = std::result::Result<T, ApiError>;
+
+/// How this client reaches the server.
+#[derive(Debug, Clone)]
+pub struct ClientConfig {
+    /// e.g. "https://ostrich-messenger.online", without a trailing slash.
+    pub server: String,
+    /// Shown in the list of devices: "desktop" or "cli".
+    pub client_name: String,
+    /// A proxy for every request, such as Tor's "socks5h://127.0.0.1:9050"
+    /// (the "h" resolves names through the proxy too).
+    pub proxy: Option<String>,
+}
+
+impl ClientConfig {
+    pub fn new(server: &str, client_name: &str) -> Self {
+        Self {
+            server: server.trim_end_matches('/').to_owned(),
+            client_name: client_name.to_owned(),
+            proxy: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    config: ClientConfig,
+    token: Option<String>,
+}
+
+/// The logged-in user as the server returns it to its owner.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub username: String,
+    #[serde(default)]
+    pub next_username_change_at: Option<String>,
+    #[serde(default)]
+    pub is_developer: bool,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub show_presence: bool,
+    #[serde(default)]
+    pub read_receipts: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountKeys {
+    pub public_key: String,
+    pub encrypted_private_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthResponse {
+    #[serde(default)]
+    token: String,
+    user: Account,
+    #[serde(default)]
+    keys: Option<AccountKeys>,
+}
+
+/// A session on this device: the token and the account's private key.
+pub struct Session {
+    pub token: String,
+    pub user: Account,
+    pub private_key: PrivateKey,
+    /// Only right after registering: the new OstrichID (formatted), shown once.
+    pub new_ostrich_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct LastMessage {
+    pub id: String,
+    pub sender_id: String,
+    #[serde(default)]
+    pub sender_username: String,
+    #[serde(default)]
+    pub kind: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Chat {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub user_id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub username: String,
+    #[serde(default)]
+    pub is_developer: bool,
+    /// The other member's public key; "" until they set up encryption.
+    #[serde(default, deserialize_with = "null_default")]
+    pub public_key: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub signing_key: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub blocked_by_me: bool,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub online: bool,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub last_message: Option<LastMessage>,
+    #[serde(default)]
+    pub unread_count: u32,
+    #[serde(default)]
+    pub peer_last_read_at: Option<String>,
+    #[serde(default)]
+    pub pinned_message: Option<LastMessage>,
+    // Groups.
+    #[serde(default, deserialize_with = "null_default")]
+    pub encrypted_info: String,
+    #[serde(default)]
+    pub key_epoch: u32,
+    #[serde(default)]
+    pub rotation_needed: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub role: String,
+    #[serde(default)]
+    pub member_count: u32,
+    #[serde(default)]
+    pub unread_mentions: u32,
+    #[serde(default)]
+    pub join_requests: u32,
+}
+
+fn null_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub user_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ReplyPreview {
+    pub id: String,
+    pub sender_id: String,
+    #[serde(default)]
+    pub sender_username: String,
+    #[serde(default)]
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub chat_id: String,
+    pub sender_id: String,
+    #[serde(default)]
+    pub sender_username: String,
+    /// "system": written by the server about a group (content plain JSON).
+    #[serde(default)]
+    pub kind: String,
+    pub content: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub reply_to: Option<ReplyPreview>,
+    #[serde(default)]
+    pub edited_at: Option<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub reactions: Vec<Reaction>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub mentions: Vec<String>,
+    #[serde(default)]
+    pub deliver_at: Option<String>,
+    #[serde(default)]
+    pub sent_after_days: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MessagesPage {
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub last_read_at: Option<String>,
+    #[serde(default)]
+    pub peer_last_read_at: Option<String>,
+}
+
+/// A message to send. `id` is chosen here: the encryption is bound to it.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NewMessage {
+    pub id: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<String>,
+    /// A sealed letter sent as a surprise (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deliver_at: Option<String>,
+}
+
+fn path_escape(segment: &str) -> String {
+    url::form_urlencoded::byte_serialize(segment.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+}
+
+impl Client {
+    pub fn new(config: ClientConfig) -> Result<Self> {
+        let mut builder = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .user_agent(concat!("Ostrich/", env!("CARGO_PKG_VERSION")));
+        if let Some(proxy) = &config.proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy).map_err(|e| ApiError::Network(e.to_string()))?);
+        }
+        let http = builder.build().map_err(|e| ApiError::Network(e.to_string()))?;
+        Ok(Self { http, config, token: None })
+    }
+
+    pub fn config(&self) -> &ClientConfig {
+        &self.config
+    }
+
+    pub fn with_token(mut self, token: &str) -> Self {
+        self.token = Some(token.to_owned());
+        self
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    async fn request<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.config.server))
+            .header("X-Ostrich-Client", &self.config.client_name);
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let resp = req.send().await.map_err(|e| ApiError::Network(e.to_string()))?;
+        let status = resp.status();
+        let bytes = resp.bytes().await.map_err(|e| ApiError::Network(e.to_string()))?;
+        if bytes.len() > MAX_RESPONSE {
+            return Err(ApiError::Invalid("the response is too large".into()));
+        }
+        if status == StatusCode::UNAUTHORIZED && self.token.is_some() {
+            return Err(ApiError::SessionExpired);
+        }
+        if !status.is_success() {
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            let text = |k: &str| parsed.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let message = Some(text("message")).filter(|m| !m.is_empty()).unwrap_or_else(|| text("error"));
+            return Err(ApiError::Server {
+                status: status.as_u16(),
+                code: text("code"),
+                message: if message.is_empty() {
+                    format!("request failed: HTTP {}", status.as_u16())
+                } else {
+                    message
+                },
+            });
+        }
+        let bytes = if bytes.is_empty() { &b"null"[..] } else { &bytes[..] };
+        serde_json::from_slice(bytes).map_err(|e| ApiError::Invalid(e.to_string()))
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.request(Method::GET, path, None).await
+    }
+
+    async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
+        self.request(Method::POST, path, Some(&body)).await
+    }
+
+    // --- accounts ---
+
+    /// Creates an account. Its OstrichID is made here and never sent: only
+    /// what it derives. The session carries it to show once.
+    pub async fn register(&self, username: &str, password: &str) -> Result<Session> {
+        let id = crypto::generate_ostrich_id();
+        let derived = crypto::derive_from_ostrich_id(&id);
+        let (material, private_key) = crypto::create_account_keys(&derived);
+        let res: AuthResponse = self
+            .post(
+                "/api/auth/register",
+                json!({ "username": username, "password": password, "keys": material }),
+            )
+            .await?;
+        if res.token.is_empty() {
+            return Err(ApiError::Invalid("no session token".into()));
+        }
+        Ok(Session {
+            token: res.token,
+            user: res.user,
+            private_key,
+            new_ostrich_id: Some(crypto::format_ostrich_id(&id)),
+        })
+    }
+
+    /// Logs in with username, password and OstrichID. Accounts from before
+    /// end-to-end encryption are set up on the way.
+    pub async fn login(&self, username: &str, password: &str, ostrich_id: &str) -> Result<Session> {
+        let id = crypto::normalize_ostrich_id(ostrich_id).ok_or(ApiError::Crypto(crate::Error::Invalid(
+            "an OstrichID has 20 letters and digits, like XXXX-XXXX-XXXX-XXXX-XXXX",
+        )))?;
+        let derived = crypto::derive_from_ostrich_id(&id);
+        let mut body = json!({ "username": username, "password": password, "auth_key": derived.auth_key });
+        let res: AuthResponse = match self.post("/api/auth/login", body.clone()).await {
+            Err(ApiError::Server { code, .. }) if code == "upgrade_required" => {
+                let (material, _) = crypto::create_account_keys(&derived);
+                body["ostrich_id"] = json!(id);
+                body["keys"] = serde_json::to_value::<KeyMaterial>(material).expect("key material serializes");
+                self.post("/api/auth/login", body).await?
+            }
+            other => other?,
+        };
+        if res.token.is_empty() {
+            return Err(ApiError::Invalid("no session token".into()));
+        }
+        let keys = res
+            .keys
+            .ok_or_else(|| ApiError::Invalid("the server did not return the account keys".into()))?;
+        let private_key = crypto::open_private_key(&derived, &keys.encrypted_private_key)
+            .map_err(|_| ApiError::Crypto(crate::Error::Invalid("Invalid username, password or OstrichID")))?;
+        Ok(Session {
+            token: res.token,
+            user: res.user,
+            private_key,
+            new_ostrich_id: None,
+        })
+    }
+
+    pub async fn me(&self) -> Result<Account> {
+        #[derive(Deserialize)]
+        struct R {
+            user: Account,
+        }
+        Ok(self.get::<R>("/api/auth/me").await?.user)
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        self.request::<Value>(Method::POST, "/api/auth/logout", None).await.map(drop)
+    }
+
+    pub async fn logout_all(&self) -> Result<()> {
+        self.post::<Value>("/api/auth/logout-all", json!({})).await.map(drop)
+    }
+
+    /// Sets the account's signing key (made from its private key) on the
+    /// server, for contacts' safety codes and signed groups.
+    pub async fn set_signing_key(&self, private: &[u8; 32]) -> Result<()> {
+        let body = json!({ "signing_key": crypto::signing_key_of(private) });
+        self.request::<Value>(Method::PUT, "/api/auth/signing-key", Some(&body))
+            .await
+            .map(drop)
+    }
+
+    // --- chats and messages ---
+
+    pub async fn chats(&self) -> Result<Vec<Chat>> {
+        #[derive(Deserialize)]
+        struct R {
+            chats: Vec<Chat>,
+        }
+        Ok(self.get::<R>("/api/chats").await?.chats)
+    }
+
+    /// Opens (or returns the existing) direct chat with this username.
+    pub async fn create_chat(&self, username: &str) -> Result<Value> {
+        self.post("/api/chats", json!({ "username": username })).await
+    }
+
+    /// The newest messages of a chat, or those before `before`.
+    pub async fn messages(&self, chat_id: &str, before: Option<&str>) -> Result<MessagesPage> {
+        let mut path = format!("/api/chats/{}/messages", path_escape(chat_id));
+        if let Some(before) = before {
+            path.push_str(&format!("?before={}", path_escape(before)));
+        }
+        self.get(&path).await
+    }
+
+    pub async fn send_message(&self, chat_id: &str, message: &NewMessage) -> Result<Message> {
+        #[derive(Deserialize)]
+        struct R {
+            message: Message,
+        }
+        let body = serde_json::to_value(message).expect("message serializes");
+        Ok(self
+            .post::<R>(&format!("/api/chats/{}/messages", path_escape(chat_id)), body)
+            .await?
+            .message)
+    }
+
+    pub async fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<Message> {
+        #[derive(Deserialize)]
+        struct R {
+            message: Message,
+        }
+        let path = format!("/api/chats/{}/messages/{}", path_escape(chat_id), path_escape(message_id));
+        Ok(self
+            .request::<R>(Method::PATCH, &path, Some(&json!({ "content": content })))
+            .await?
+            .message)
+    }
+
+    pub async fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
+        let path = format!("/api/chats/{}/messages/{}", path_escape(chat_id), path_escape(message_id));
+        self.request::<Value>(Method::DELETE, &path, None).await.map(drop)
+    }
+
+    /// Marks the chat read up to and including the message.
+    pub async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<()> {
+        self.post::<Value>(
+            &format!("/api/chats/{}/read", path_escape(chat_id)),
+            json!({ "message_id": message_id }),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// The signature of a drand quicknet round, once it is published (the
+    /// server refuses rounds that have not come): hex, for opening a sealed
+    /// letter.
+    pub async fn drand_signature(&self, round: u64) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Beacon {
+            round: u64,
+            signature: String,
+        }
+        let beacon: Beacon = self.get(&format!("/api/drand/rounds/{round}")).await?;
+        if beacon.round != round {
+            return Err(ApiError::Invalid("the server sent another round".into()));
+        }
+        Ok(beacon.signature)
+    }
+
+    // --- synced settings ---
+
+    /// The account's synced settings, decrypted; `None` if none were saved.
+    pub async fn synced_settings(&self, private: &[u8; 32], user_id: &str) -> Result<Option<String>> {
+        let res: Value = self.get("/api/settings").await?;
+        match res.pointer("/settings/data").and_then(Value::as_str) {
+            Some(data) => Ok(Some(crypto::decrypt_settings(data, private, user_id)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Saves the synced settings, encrypted for the account's devices only.
+    pub async fn save_synced_settings(&self, plain: &str, private: &[u8; 32], user_id: &str) -> Result<()> {
+        let body = json!({ "data": crypto::encrypt_settings(plain, private, user_id) });
+        self.request::<Value>(Method::PUT, "/api/settings", Some(&body)).await.map(drop)
+    }
+
+    // --- files ---
+
+    fn attachment_request(&self, method: Method, id: &str) -> reqwest::RequestBuilder {
+        let mut req = self
+            .http
+            .request(method, format!("{}/api/attachments/{}", self.config.server, path_escape(id)))
+            .timeout(ATTACHMENT_TIMEOUT)
+            .header("X-Ostrich-Client", &self.config.client_name);
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        req
+    }
+
+    async fn attachment_response(resp: reqwest::Response) -> Result<Vec<u8>> {
+        let status = resp.status();
+        let body = resp.bytes().await.map_err(|e| ApiError::Network(e.to_string()))?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::SessionExpired);
+        }
+        if !status.is_success() {
+            let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let message = parsed
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("the file could not be transferred")
+                .to_owned();
+            return Err(ApiError::Server {
+                status: status.as_u16(),
+                code: String::new(),
+                message,
+            });
+        }
+        Ok(body.to_vec())
+    }
+
+    /// Encrypts and uploads a file under a new id: the id and the key for the
+    /// message's payload.
+    pub async fn upload_attachment(&self, data: &[u8]) -> Result<(String, String)> {
+        let id = crypto::new_message_id();
+        let (key, sealed) = crypto::encrypt_attachment(data);
+        let resp = self
+            .attachment_request(Method::PUT, &id)
+            .header("Content-Type", "application/octet-stream")
+            .body(sealed)
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        Self::attachment_response(resp).await?;
+        Ok((id, key))
+    }
+
+    /// Downloads and decrypts a file of a message.
+    pub async fn download_attachment(&self, id: &str, key: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .attachment_request(Method::GET, id)
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let sealed = Self::attachment_response(resp).await?;
+        Ok(crypto::decrypt_attachment(&sealed, key)?)
+    }
+
+    /// The websocket address of this server.
+    pub fn websocket_url(&self) -> Result<String> {
+        let mut u = url::Url::parse(&self.config.server).map_err(|e| ApiError::Invalid(e.to_string()))?;
+        let scheme = match u.scheme() {
+            "https" => "wss",
+            "http" => "ws",
+            other => return Err(ApiError::Invalid(format!("invalid server URL scheme: {other}"))),
+        };
+        u.set_scheme(scheme).map_err(|_| ApiError::Invalid("bad scheme".into()))?;
+        let path = format!("{}/ws", u.path().trim_end_matches('/'));
+        u.set_path(&path);
+        Ok(u.to_string())
+    }
+}

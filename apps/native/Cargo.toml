@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/ostrich-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Skerpsh/Ostrich_Messenger"
+rust-version = "1.88"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The PIN's scrypt and the ciphers are slow unoptimized: optimize them in
+# debug builds too.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
