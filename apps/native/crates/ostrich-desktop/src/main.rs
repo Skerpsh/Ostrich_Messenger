@@ -5,6 +5,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod fonts;
 mod secrets;
 mod view;
 mod voice;
@@ -15,6 +16,16 @@ use slint::ComponentHandle as _;
 
 fn main() -> Result<(), slint::PlatformError> {
     let started = std::time::Instant::now();
+    // Before any other thread starts: Slint reads it when it loads fonts.
+    if std::env::var_os("SLINT_FONT_PATH").is_none() && std::env::var_os("SLINT_DEFAULT_FONT").is_none() {
+        let fonts = fonts::preferred_fonts();
+        if let Ok(list) = std::env::join_paths(&fonts)
+            && !fonts.is_empty()
+        {
+            // SAFETY: the process has a single thread so far.
+            unsafe { std::env::set_var("SLINT_FONT_PATH", list) };
+        }
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
