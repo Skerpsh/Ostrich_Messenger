@@ -175,7 +175,7 @@ pub struct Chat {
     pub join_requests: u32,
 }
 
-fn null_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {
+pub(crate) fn null_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
@@ -248,7 +248,7 @@ pub struct NewMessage {
     pub deliver_at: Option<String>,
 }
 
-fn path_escape(segment: &str) -> String {
+pub(crate) fn path_escape(segment: &str) -> String {
     url::form_urlencoded::byte_serialize(segment.as_bytes())
         .collect::<String>()
         .replace('+', "%20")
@@ -279,7 +279,7 @@ impl Client {
         self.token.as_deref()
     }
 
-    async fn request<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
+    pub(crate) async fn request<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
         let mut req = self
             .http
             .request(method, format!("{}{path}", self.config.server))
@@ -317,11 +317,11 @@ impl Client {
         serde_json::from_slice(bytes).map_err(|e| ApiError::Invalid(e.to_string()))
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.request(Method::GET, path, None).await
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
         self.request(Method::POST, path, Some(&body)).await
     }
 
