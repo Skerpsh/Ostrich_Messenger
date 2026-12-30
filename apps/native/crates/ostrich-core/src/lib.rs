@@ -1,0 +1,38 @@
+//! Ostrich's shared core for the native clients (the desktop app and the
+//! CLI): the protocol, end-to-end encryption, local security and sync.
+//!
+//! It must stay compatible with the other clients: every scheme here is the
+//! one in `apps/mobile-web/src/crypto` and `apps/cli`, checked against
+//! `shared/test-vectors`.
+
+#[cfg(feature = "net")]
+pub mod api;
+pub mod chain;
+pub mod crypto;
+pub mod group;
+pub mod lock;
+pub mod payload;
+#[cfg(feature = "net")]
+pub mod realtime;
+pub mod recovery;
+#[cfg(feature = "sealed")]
+pub mod sealed;
+pub mod store;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum Error {
+    #[error("wrong OstrichID")]
+    WrongOstrichId,
+    #[error("the other user has not set up encryption yet (they need to open the updated Ostrich once)")]
+    NoPeerKey,
+    #[error("the group key cannot be read")]
+    BadGroupKey,
+    #[error("the file cannot be decrypted")]
+    BadAttachment,
+    #[error("malformed data")]
+    Malformed,
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("storage: {0}")]
+    Storage(String),
+}

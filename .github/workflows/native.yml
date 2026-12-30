@@ -1,0 +1,74 @@
+# The native clients in Rust (apps/native): format, lint and tests on Linux
+# and Windows, and the core against a running server.
+name: Native
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/native/**", "shared/test-vectors/**", ".github/workflows/native.yml"]
+  pull_request:
+    paths: ["apps/native/**", "shared/test-vectors/**", "apps/server/**", ".github/workflows/native.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # The core against the real server: two accounts register, log in, open a
+  # chat and exchange an encrypted message and file over HTTP and the
+  # websocket.
+  core-server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_USER: ostrich
+          POSTGRES_PASSWORD: ostrich
+          POSTGRES_DB: ostrich
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_NAME: ostrich
+      DB_USER: ostrich
+      DB_PASSWORD: ostrich
+      ATTACHMENTS_DIR: ${{ runner.temp }}/attachments
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/server/package-lock.json
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - working-directory: apps/server
+        run: |
+          npm ci
+          npm run db:migrate
+          (npx tsx src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &)
+          for i in $(seq 30); do curl -sf http://localhost:3000/api/health && break; sleep 1; done
+      - working-directory: apps/native
+        run: OSTRICH_E2E_SERVER=http://localhost:3000 cargo test --locked --test server_e2e -- --nocapture
+      - if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
