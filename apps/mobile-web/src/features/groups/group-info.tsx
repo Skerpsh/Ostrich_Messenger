@@ -177,6 +177,7 @@ export default function GroupInfo({
         id: photo.id,
         key: photo.key,
         mime: photo.mime,
+        hash: photo.hash,
       });
     });
 

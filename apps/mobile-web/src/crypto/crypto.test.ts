@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  attachmentHash,
+  isAttachmentHash,
+  matchesAttachmentHash,
   decryptCallSignal,
   encryptCallSignal,
   decryptAttachment,
@@ -134,6 +137,37 @@ test("attachments: shared vector and round trip", () => {
 
   // Another key does not open it.
   assert.throws(() => decryptAttachment(sealed, encryptAttachment(data).key));
+});
+
+test("attachments: the hash of the encrypted file", () => {
+  const sealed = fromBase64(v.attachment_sealed);
+  assert.equal(attachmentHash(sealed), v.attachment_sha256);
+  assert.ok(isAttachmentHash(v.attachment_sha256));
+  assert.ok(!isAttachmentHash(v.attachment_sha256.toUpperCase()));
+  assert.ok(!isAttachmentHash(v.attachment_sha256.slice(1)));
+
+  assert.ok(matchesAttachmentHash(sealed, v.attachment_sha256));
+  // Older messages carry none.
+  assert.ok(matchesAttachmentHash(sealed, undefined));
+
+  // One byte changed, or a byte more.
+  const changed = sealed.slice();
+  changed[30] ^= 1;
+  assert.ok(!matchesAttachmentHash(changed, v.attachment_sha256));
+  assert.ok(!matchesAttachmentHash(Uint8Array.of(...sealed, 0), v.attachment_sha256));
+});
+
+test("groups: a photo's hash is kept, a malformed one dropped", () => {
+  const key = newGroupKey();
+  const keyOf = () => key;
+  const photo = { id: newMessageId(), key: v.attachment_key, mime: "image/png" };
+
+  const read = (hash: unknown) =>
+    decryptGroupInfo(encryptGroupInfo({ name: "g", photo: { ...photo, hash } as never }, key, 1, v.group_id), keyOf, v.group_id);
+
+  assert.deepEqual(read(v.attachment_sha256)?.photo, { ...photo, hash: v.attachment_sha256 });
+  assert.deepEqual(read("nope")?.photo, photo);
+  assert.deepEqual(read(undefined)?.photo, photo);
 });
 
 test("groups: shared vectors", () => {

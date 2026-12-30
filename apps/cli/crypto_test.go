@@ -235,6 +235,66 @@ func TestAttachments(t *testing.T) {
 	}
 }
 
+func TestAttachmentHash(t *testing.T) {
+	data, err := os.ReadFile("../../shared/test-vectors/crypto-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var v struct {
+		Key     string `json:"attachment_key"`
+		Plain   string `json:"attachment_plain"`
+		Sealed  string `json:"attachment_sealed"`
+		Hash    string `json:"attachment_sha256"`
+		Payload string `json:"payload_with_attachment_hash"`
+	}
+
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+
+	sealed, _ := base64.StdEncoding.DecodeString(v.Sealed)
+	plain, _ := base64.StdEncoding.DecodeString(v.Plain)
+
+	if got := attachmentHash(sealed); got != v.Hash {
+		t.Fatalf("hash: %s", got)
+	}
+
+	// Checked, then decrypted; older messages carry no hash.
+	for _, hash := range []string{v.Hash, ""} {
+		if got, err := openAttachment(sealed, v.Key, hash); err != nil || !bytes.Equal(got, plain) {
+			t.Fatalf("open with %q: %v", hash, err)
+		}
+	}
+
+	changed := bytes.Clone(sealed)
+	changed[30] ^= 1
+
+	if _, err := openAttachment(changed, v.Key, v.Hash); err != errChangedAttachment {
+		t.Fatalf("a changed file: %v", err)
+	}
+
+	if _, err := openAttachment(append(bytes.Clone(sealed), 0), v.Key, v.Hash); err != errChangedAttachment {
+		t.Fatalf("a longer file: %v", err)
+	}
+
+	// The app's payload, read and written back the same.
+	p := decodePayload(v.Payload)
+
+	if len(p.attachments) != 1 || p.attachments[0].Hash != v.Hash || p.attachments[0].Name != "notes.txt" {
+		t.Fatalf("payload: %+v", p)
+	}
+
+	if got := encodePayload(p); got != v.Payload {
+		t.Fatalf("written back differently:\n%s\n%s", got, v.Payload)
+	}
+
+	// A malformed hash is dropped; the file still opens, unchecked.
+	if a := decodePayload(strings.Replace(v.Payload, v.Hash, "f00", 1)).attachments; len(a) != 1 || a[0].Hash != "" || a[0].Key != v.Key {
+		t.Fatalf("malformed hash: %+v", a)
+	}
+}
+
 func TestGroupCrypto(t *testing.T) {
 	data, err := os.ReadFile("../../shared/test-vectors/crypto-vectors.json")
 	if err != nil {

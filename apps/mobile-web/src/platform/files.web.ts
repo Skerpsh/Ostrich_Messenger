@@ -15,6 +15,8 @@ export function uploadSealed(
   token: string,
   id: string,
   sealed: Uint8Array,
+  // hex(SHA-256) of sealed: the server refuses a file that arrives otherwise.
+  hash: string,
   onProgress?: (done: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
@@ -24,6 +26,7 @@ export function uploadSealed(
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.setRequestHeader("X-Ostrich-Client", Platform.OS);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Content-SHA256", hash);
     xhr.timeout = 300_000;
 
     xhr.upload.onprogress = (event) => {

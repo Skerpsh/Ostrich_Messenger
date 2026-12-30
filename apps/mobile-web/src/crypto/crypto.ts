@@ -31,7 +31,11 @@
 //   base64(nonce(24) ‖ XChaCha20-Poly1305(file key, nonce, file,
 //   aad "ostrich/v1 attachment")),
 // uploaded under an id the client chooses; the key travels inside the
-// message (payload.ts), so the server stores only ciphertext.
+// message (payload.ts), so the server stores only ciphertext. Next to the
+// key the message carries hex(SHA-256) of exactly the uploaded bytes,
+// checked on download before decrypting: whoever serves the file (the
+// server today, volunteer nests later) cannot swap it unnoticed. Files of
+// older messages carry no hash and open as before.
 //
 // Groups: messages are encrypted with a group key; a new key ("epoch")
 // is made when a member leaves or is removed. Whoever makes a key wraps it
@@ -559,6 +563,22 @@ export function decryptAttachment(sealed: Uint8Array, key: string): Uint8Array {
   );
 }
 
+// The hash of an encrypted file as it is uploaded: hex(SHA-256(sealed)).
+export function attachmentHash(sealed: Uint8Array): string {
+  return toHex(sha256(sealed));
+}
+
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+export const isAttachmentHash = (value: unknown): value is string =>
+  typeof value === "string" && HASH_RE.test(value);
+
+// Whether downloaded bytes are the file the message names; a file named
+// without a hash (an older message) always passes.
+export function matchesAttachmentHash(sealed: Uint8Array, hash: string | undefined) {
+  return hash === undefined || attachmentHash(sealed) === hash;
+}
+
 // --- settings ---
 
 function settingsKey(privateKey: Uint8Array, userId: string) {
@@ -709,7 +729,8 @@ export function decryptGroupMessage(
 export type GroupInfo = {
   name: string;
   // An encrypted picture (an attachment of the chat).
-  photo?: { id: string; key: string; mime: string };
+  // hash: as an attachment's (payload.ts); none in groups' older photos.
+  photo?: { id: string; key: string; mime: string; hash?: string };
 };
 
 const groupInfoAad = (chatId: string, epoch: number) =>
@@ -756,7 +777,14 @@ export function decryptGroupInfo(
     return {
       name: info.name,
       ...(photo && typeof photo.id === "string" && typeof photo.key === "string" && typeof photo.mime === "string"
-        ? { photo: { id: photo.id, key: photo.key, mime: photo.mime } }
+        ? {
+            photo: {
+              id: photo.id,
+              key: photo.key,
+              mime: photo.mime,
+              ...(isAttachmentHash(photo.hash) ? { hash: photo.hash } : {}),
+            },
+          }
         : {}),
     };
   } catch {

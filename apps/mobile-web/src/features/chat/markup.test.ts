@@ -102,6 +102,30 @@ test("payloads with attachments", () => {
   assert.deepEqual(decodePayload(broken), { text: "x" });
 });
 
+test("payloads with the hash of an attachment", () => {
+  const v = JSON.parse(
+    readFileSync(new URL("../../../../../shared/test-vectors/crypto-vectors.json", import.meta.url), "utf8"),
+  );
+  const payload = decodePayload(v.payload_with_attachment_hash);
+
+  assert.deepEqual(payload.attachments, [
+    {
+      id: "6f2b4ad0-8a3e-4c51-9d7b-1e2f3a4b5c6d",
+      key: v.attachment_key,
+      hash: v.attachment_sha256,
+      name: "notes.txt",
+      mime: "text/plain",
+      size: 110,
+    },
+  ]);
+  assert.equal(encodePayload(payload), v.payload_with_attachment_hash);
+
+  // A malformed hash is dropped; the file still opens, unchecked.
+  const malformed = v.payload_with_attachment_hash.replace(v.attachment_sha256, "f00");
+  assert.equal(decodePayload(malformed).attachments?.[0].hash, undefined);
+  assert.equal(decodePayload(malformed).attachments?.[0].key, v.attachment_key);
+});
+
 test("call entries", () => {
   const v = JSON.parse(
     readFileSync(new URL("../../../../../shared/test-vectors/crypto-vectors.json", import.meta.url), "utf8"),
