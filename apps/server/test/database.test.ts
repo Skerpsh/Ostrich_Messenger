@@ -81,6 +81,33 @@ after(async () => {
   await db.end();
 });
 
+test("a reaction is set, changed and taken back", options, async () => {
+  const ann = await user();
+  const bob = await user();
+  const chatId = await directChat(ann, bob);
+  const messageId = crypto.randomUUID();
+  await db.query("INSERT INTO messages (id, chat_id, sender_id, content) VALUES ($1, $2, $3, 'e2:AAAA')", [
+    messageId,
+    chatId,
+    ann,
+  ]);
+
+  const server = Fastify();
+  await server.register(messagesRoutes);
+  const headers = { authorization: `Bearer ${await createSession(bob, "test")}` };
+  const react = (emoji: string | null) =>
+    server.inject({ method: "PUT", url: `/api/chats/${chatId}/messages/${messageId}/reaction`, headers, payload: { emoji } });
+
+  const set = await react("👍");
+  assert.equal(set.statusCode, 200, set.body);
+  assert.deepEqual(set.json().reactions.map((r: { emoji: string }) => r.emoji), ["👍"]);
+  const changed = await react("🔥");
+  assert.deepEqual(changed.json().reactions.map((r: { emoji: string }) => r.emoji), ["🔥"]);
+  const removed = await react(null);
+  assert.equal(removed.statusCode, 200, removed.body);
+  assert.deepEqual(removed.json().reactions, []);
+});
+
 test("the server's view of a message", options, async () => {
   const ann = await user();
   const bob = await user();
