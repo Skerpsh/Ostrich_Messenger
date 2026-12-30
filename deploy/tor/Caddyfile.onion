@@ -1,0 +1,32 @@
+# Ostrich's onion site (docs/tor.md, deploy/README.md "Tor"), added to
+# /etc/caddy/Caddyfile. Only Tor reaches it (127.0.0.1:8081, torrc): the
+# web app and the API at one address, plain http, as Tor encrypts the way
+# and the onion address is the server's key.
+#
+# ONION_SECRET_VALUE stands for ONION_SECRET from the backend's .env: the
+# backend knows Tor's visitors by it (apps/server/src/onion.ts).
+http://:8081 {
+	bind 127.0.0.1
+
+	@backend path /api/* /ws
+	handle @backend {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Ostrich-Onion "ONION_SECRET_VALUE"
+		}
+	}
+
+	# The web app; any other path is a screen of the app.
+	handle {
+		root * /var/www/ostrich-web
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}

@@ -276,7 +276,7 @@ Other settings, in `.env` as well (the defaults are shown):
 | `MONITOR_FAILED_LOGINS_ALERT` | `50` | failed logins within 15 minutes |
 | `MONITOR_CERT_MIN_DAYS` | `14` | Caddy renews 30 days ahead |
 | `MONITOR_TLS_HOSTS` | sites in the Caddyfile | e.g. `api.example.com,example.com` |
-| `MONITOR_SERVICES` | `ostrich* postgresql* redis* caddy* coturn*` | systemd services to watch |
+| `MONITOR_SERVICES` | `ostrich* postgresql* redis* caddy* coturn* tor tor@*` | systemd services to watch |
 | `BACKUP_DIR` | `/var/backups/ostrich` | where `backup.sh` writes |
 
 Times are the server's: `timedatectl set-timezone Europe/Moscow` (your
@@ -358,6 +358,73 @@ To check it: open
 add `turn:<server's IP>:3478` with a login from
 `curl -s -H "Authorization: Bearer <a session token>" https://<api>/api/calls/ice-servers`,
 and press *Gather candidates*: a `relay` line means it works.
+
+## Tor onion service
+
+An onion address for the web app and the API, so that people can reach
+Ostrich through Tor without their traffic ever leaving it. What it is for
+and what it does not hide: [`docs/tor.md`](../docs/tor.md). The files are
+in [`tor/`](tor). Each command is one line.
+
+1. Tor, version 0.4.8 or newer (for the proof-of-work defense):
+
+```bash
+apt-get install -y tor && tor --version
+```
+
+If it is older, install it from the Tor Project's own repository instead
+(<https://support.torproject.org/apt/>).
+
+2. The onion service. Its address is printed at the end:
+
+```bash
+cat /opt/ostrich/deploy/tor/torrc >> /etc/tor/torrc && systemctl restart tor && sleep 10 && cat /var/lib/tor/ostrich/hostname
+```
+
+The address is the key in `/var/lib/tor/ostrich/`: whoever has the key
+has the address, and without it the address is lost for good. Keep a copy
+away from the server, e.g. from your computer:
+
+```bash
+rsync -a root@SERVER:/var/lib/tor/ostrich/ ostrich-onion-key/
+```
+
+3. A secret with which the onion site tells the backend which requests
+come through Tor (`apps/server/src/onion.ts`), the onion site itself in
+Caddy (on `127.0.0.1:8081`, where Tor hands over its visitors), and the
+backend restarted with it:
+
+```bash
+S=$(openssl rand -hex 32) && echo "ONION_SECRET=$S" >> /opt/ostrich/apps/server/.env && sed "s/ONION_SECRET_VALUE/$S/" /opt/ostrich/deploy/tor/Caddyfile.onion >> /etc/caddy/Caddyfile && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && systemctl restart ostrich && sleep 3 && curl -fsS http://127.0.0.1:8081/api/health
+```
+
+With several backend processes, the onion site's `reverse_proxy` lists
+them as the API site's does.
+
+4. Tor Browser then offers the onion address to whoever opens the usual
+web app: in the Caddyfile, inside the `header` block of the web app's site
+(see *Web server headers*), add a line with the address from step 2:
+
+```
+Onion-Location http://ADDRESS.onion{uri}
+```
+
+```bash
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy
+```
+
+5. The apps learn the address from the code: `DEFAULT_ONION_URL` in
+`apps/mobile-web/src/api/config.ts`, released with the next version. Until
+then the phones do not show the Tor switch; the web app at the onion
+address, the desktop app and the CLI work without it.
+
+The monitoring bot watches the `tor` service once it is installed.
+
+To check from any computer with Tor Browser: open the address. Or with
+the Tor service: `curl --socks5-hostname 127.0.0.1:9050 http://ADDRESS.onion/api/health`.
+
+To take it down: remove the lines of `torrc` from `/etc/tor/torrc` and the
+`http://:8081` site from the Caddyfile, then `systemctl restart tor && systemctl reload caddy`.
 
 ## Backups: Healthchecks.io
 

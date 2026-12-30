@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import { addressKey } from "../address.js";
+import { clientKey } from "../onion.js";
 import { hashPassword, verifyPassword } from "../passwords.js";
 import crypto from "node:crypto";
 import {
@@ -168,14 +168,16 @@ const frequentRateLimit = {
 // let anyone lock any user out, since usernames are public. Guessing from
 // many addresses gains little: a login needs the password and the
 // OstrichID (~99 random bits), and the response does not say which one
-// was wrong.
+// was wrong. Through Tor there is no address: all of Tor counts as one
+// (onion.ts), so wrong guesses over Tor can keep an account's Tor logins
+// out for the window, never its logins from the internet.
 const MAX_FAILED_LOGINS = 10;
 const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 // Counted in the shared state (shared-state.ts), so it holds across
 // processes.
 function failedLoginKey(request: FastifyRequest, username: string) {
-  return `${username.toLowerCase()} ${addressKey(request.ip)}`;
+  return `${username.toLowerCase()} ${clientKey(request)}`;
 }
 
 export async function loginBlocked(request: FastifyRequest, username: string) {
