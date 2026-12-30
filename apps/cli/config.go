@@ -20,6 +20,9 @@ type config struct {
 	// Take the theme and accent from the apps' synced settings, and save
 	// them there (synclook.go).
 	SyncLook bool `json:"sync_look"`
+	// Never download files from volunteer nests (Ostrich Nest), so that no
+	// nest sees this computer's IP address (attachments.go).
+	MainServerOnly bool `json:"main_server_only"`
 }
 
 func configPath() (string, bool) {
@@ -49,6 +52,8 @@ func loadConfig() config {
 	if cfg.Colors != "ostrich" {
 		cfg.Colors = "terminal"
 	}
+
+	mainServerOnly.Store(cfg.MainServerOnly)
 
 	if !isCustomAccent(cfg.Accent) {
 		cfg.Accent = findAccent(cfg.Accent).id

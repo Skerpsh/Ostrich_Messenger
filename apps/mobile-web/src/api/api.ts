@@ -1189,8 +1189,32 @@ export const ATTACHMENT_NOT_FOUND = "Attachment not found";
 
 // A link that downloads a file for a few minutes without the session (the
 // server's blob-links.ts): its path under API_URL.
+// With Ostrich Nest on, mirrors: full URLs of volunteer nests that keep a
+// copy (features/chat/mirrors.ts).
 export async function getAttachmentLink(token: string, id: string) {
-  return request<{ url: string; expires_at: string }>("GET", `${attachmentPath(id)}/link`, { token });
+  return request<{ url: string; expires_at: string; mirrors?: { nest: string; url: string }[] }>(
+    "GET",
+    `${attachmentPath(id)}/link`,
+    { token },
+  );
+}
+
+// Whether the server shares downloads with Ostrich Nest; false when it does
+// not (404) or cannot be asked.
+export async function getNestsEnabled() {
+  try {
+    return (await request<{ enabled: boolean }>("GET", "/api/nests/info", {})).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+// A nest failed a download (best effort: the file came from elsewhere).
+export function reportNest(token: string, nest: string, sha256: string, reason: "timeout" | "error" | "hash") {
+  return request<unknown>("POST", `/api/nests/${encodeURIComponent(nest)}/report`, {
+    token,
+    body: { sha256, reason },
+  });
 }
 
 // Downloads an encrypted file (web): through `link` (a full URL from

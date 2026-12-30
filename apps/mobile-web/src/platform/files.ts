@@ -81,7 +81,9 @@ export async function uploadSealed(
 
 // link: a full URL that needs no session (see features/chat/attachments.ts).
 export async function downloadSealed(token: string, id: string, link?: string): Promise<Uint8Array> {
-  const file = new File(Paths.cache, `download-${id}`);
+  // Its own name for each download: one given up on (a slow nest) may
+  // still be writing its file.
+  const file = new File(Paths.cache, `download-${id}-${Math.random().toString(36).slice(2)}`);
 
   try {
     await File.downloadFileAsync(link ?? url(id), file, {

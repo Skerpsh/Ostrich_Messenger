@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { useAuth, useCurrentUser } from "@/features/auth/auth";
 import { useAppTheme } from "@/ui/theme";
-import { setPrivacy } from "@/api/api";
+import { getNestsEnabled, setPrivacy } from "@/api/api";
+import { mainServerOnly, mirrorsSupported, setMainServerOnly } from "@/features/chat/attachments";
 import { Divider, Section, styles, ToggleRow } from "./ui";
 import Reveal from "@/ui/reveal";
 
@@ -11,6 +12,28 @@ export function PrivacySection() {
   const user = useCurrentUser();
   const [error, setError] = useState<string | null>(null);
   const { colors } = useAppTheme();
+  // Shown only where the server shares downloads with volunteer nests.
+  const [nests, setNests] = useState(false);
+  const [mainOnly, setMainOnly] = useState(false);
+
+  useEffect(() => {
+    if (!mirrorsSupported) {
+      return;
+    }
+
+    let live = true;
+
+    Promise.all([getNestsEnabled(), mainServerOnly()]).then(([enabled, only]) => {
+      if (live) {
+        setNests(enabled);
+        setMainOnly(only);
+      }
+    });
+
+    return () => {
+      live = false;
+    };
+  }, []);
 
   if (!user) {
     return null;
@@ -46,6 +69,21 @@ export function PrivacySection() {
         value={user.read_receipts}
         onChange={(value) => change({ read_receipts: value })}
       />
+      {nests ? (
+        <>
+          <Divider />
+          <ToggleRow
+            icon="server-outline"
+            label="Use only the main server"
+            hint="Off: files may download from volunteer servers that keep encrypted copies. They can't read or change them, but they see your IP address. On: files come only from the main server."
+            value={mainOnly}
+            onChange={(value) => {
+              setMainOnly(value);
+              setMainServerOnly(value).catch(() => setMainOnly(!value));
+            }}
+          />
+        </>
+      ) : null}
       <Reveal>
         {error ? (
         <Text style={[styles.formMessage, styles.inset, { color: colors.danger }]}>{error}</Text>

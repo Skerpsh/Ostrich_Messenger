@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -158,7 +160,7 @@ func serverMessage(body []byte, status int) string {
 
 // downloadFile downloads an attachment, checks its hash and decrypts it.
 func downloadFile(token string, a attachment) ([]byte, error) {
-	sealed, err := fetchSealed(token, a.ID)
+	sealed, err := fetchSealed(token, a)
 	if err != nil {
 		return nil, err
 	}
@@ -168,29 +170,127 @@ func downloadFile(token string, a attachment) ([]byte, error) {
 
 const attachmentNotFound = "Attachment not found"
 
+// Ostrich Nest: volunteer nests that keep copies of encrypted files (the
+// server's nests.ts). mainServerOnly is the setting "Use only the main
+// server" (config.go); nestsSeen, whether the server has offered a nest,
+// which shows the setting.
+var (
+	mainServerOnly atomic.Bool
+	nestsSeen      atomic.Bool
+	// Nests are reached directly, never with the session.
+	mirrorClient = &http.Client{}
+)
+
+type mirror struct {
+	Nest string `json:"nest"`
+	URL  string `json:"url"`
+}
+
+// mirrorTimeout is how long one nest gets: ten seconds, plus time for the
+// file at a slow 256 KB/s.
+func mirrorTimeout(size int64) time.Duration {
+	return 10*time.Second + time.Duration(size/256)*time.Millisecond
+}
+
 // fetchSealed downloads an encrypted file through a short-lived link that
-// carries no user id (the server's blob-links.ts), like the app. A server
-// without links (older), or a link that fails, falls back to downloading
-// with the session.
-func fetchSealed(token, id string) ([]byte, error) {
+// carries no user id (the server's blob-links.ts), like the app: first from
+// a nest that keeps a copy, when the server offers one and the message
+// carries the file's hash to check it against. A server without links
+// (older), or a link that fails, falls back to downloading with the
+// session.
+func fetchSealed(token string, a attachment) ([]byte, error) {
 	var link struct {
-		URL string `json:"url"`
+		URL     string   `json:"url"`
+		Mirrors []mirror `json:"mirrors"`
 	}
 
-	err := authorizedGet(token, "/api/attachments/"+url.PathEscape(id)+"/link", &link)
+	err := authorizedGet(token, "/api/attachments/"+url.PathEscape(a.ID)+"/link", &link)
 
 	var apiErr *apiError
 
 	switch {
 	case errors.Is(err, errSessionExpired), errors.As(err, &apiErr) && apiErr.message == attachmentNotFound:
 		return nil, err
-	case err == nil && strings.HasPrefix(link.URL, "/api/blobs/"):
-		if sealed, err := getSealed(serverURL+link.URL, ""); err == nil {
-			return sealed, nil
+	case err == nil:
+		if len(link.Mirrors) > 0 {
+			nestsSeen.Store(true)
+		}
+
+		if a.Hash != "" && !mainServerOnly.Load() {
+			if sealed := fromMirrors(token, link.Mirrors, a); sealed != nil {
+				return sealed, nil
+			}
+		}
+
+		if strings.HasPrefix(link.URL, "/api/blobs/") {
+			if sealed, err := getSealed(serverURL+link.URL, ""); err == nil {
+				return sealed, nil
+			}
 		}
 	}
 
-	return getSealed(attachmentURL(id), token)
+	return getSealed(attachmentURL(a.ID), token)
+}
+
+// fromMirrors is the file from the first nest that serves the one the
+// message names, or nil. Nests that fail are reported to the server.
+func fromMirrors(token string, mirrors []mirror, a attachment) []byte {
+	for _, m := range mirrors {
+		if !strings.HasPrefix(m.URL, "https://") {
+			continue
+		}
+
+		sealed, reason := getMirror(m.URL, mirrorTimeout(a.Size))
+
+		if reason == "" && attachmentHash(sealed) == a.Hash {
+			return sealed
+		}
+
+		if reason == "" {
+			reason = "hash"
+		}
+
+		go reportNest(token, m.Nest, a.Hash, reason)
+	}
+
+	return nil
+}
+
+// getMirror downloads from a nest; reason is why it failed ("" if not).
+func getMirror(address string, timeout time.Duration) (sealed []byte, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, "error"
+	}
+
+	req.Header.Set("X-Ostrich-Client", "cli")
+
+	resp, err := mirrorClient.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+
+		if resp.StatusCode == http.StatusOK {
+			sealed, err = io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1024))
+		} else {
+			err = fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+	}
+
+	switch {
+	case err == nil:
+		return sealed, ""
+	case ctx.Err() != nil:
+		return nil, "timeout"
+	default:
+		return nil, "error"
+	}
+}
+
+func reportNest(token, nest, hash, reason string) {
+	_ = authorizedPost(token, "/api/nests/"+url.PathEscape(nest)+"/report", map[string]string{"sha256": hash, "reason": reason}, nil)
 }
 
 // getSealed downloads from a URL, with the session if token is set.

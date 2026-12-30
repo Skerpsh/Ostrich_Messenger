@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as api from "@/api/api";
 import { API_URL } from "@/api/config";
 import {
@@ -8,6 +9,8 @@ import {
   newMessageId,
 } from "@/crypto/crypto";
 import { downloadSealed, uploadSealed } from "@/platform/files";
+import { getItem, setItem } from "@/platform/storage";
+import { fromMirrors, type Mirror } from "./mirrors";
 import type { Attachment } from "./payload";
 
 // Files of messages: encrypted on this device before uploading, decrypted
@@ -88,21 +91,63 @@ export function openSealed(sealed: Uint8Array, attachment: Pick<Attachment, "key
   return decryptAttachment(sealed, attachment.key);
 }
 
+// "Use only the main server": never download from volunteer nests (Ostrich
+// Nest), so that no nest sees this device's IP address. A setting of this
+// device. The web app does not use nests: its Content-Security-Policy
+// lets it talk only to the API.
+const MAIN_SERVER_ONLY_KEY = "ostrich-main-server-only";
+
+export const mirrorsSupported = Platform.OS !== "web";
+
+let mainOnly: Promise<boolean> | null = null;
+
+export function mainServerOnly() {
+  mainOnly ??= getItem(MAIN_SERVER_ONLY_KEY).then(
+    (value) => value === "on",
+    () => false,
+  );
+  return mainOnly;
+}
+
+export async function setMainServerOnly(value: boolean) {
+  mainOnly = Promise.resolve(value);
+  await setItem(MAIN_SERVER_ONLY_KEY, value ? "on" : "off");
+}
+
 // Downloads an encrypted file through a short-lived link that carries no
-// user id (the server's blob-links.ts). A server without links (older), or
-// a link that fails, falls back to downloading with the session.
-async function fetchSealed(token: string, id: string) {
+// user id (the server's blob-links.ts), from a nest that keeps a copy when
+// the server offers one (mirrors.ts). A server without links (older), or a
+// link that fails, falls back to downloading with the session.
+async function fetchSealed(token: string, attachment: Attachment) {
+  const { id, hash } = attachment;
   let link: string | undefined;
+  let mirrors: Mirror[] = [];
 
   try {
-    const { url } = await api.getAttachmentLink(token, id);
+    const answer = await api.getAttachmentLink(token, id);
 
-    if (url.startsWith("/api/blobs/")) {
-      link = API_URL + url;
+    if (answer.url.startsWith("/api/blobs/")) {
+      link = API_URL + answer.url;
     }
+
+    mirrors = answer.mirrors ?? [];
   } catch (e) {
     if (e instanceof api.SessionExpiredError || (e instanceof api.ApiError && e.message === api.ATTACHMENT_NOT_FOUND)) {
       throw e;
+    }
+  }
+
+  if (hash && mirrors.length > 0 && mirrorsSupported && !(await mainServerOnly())) {
+    const sealed = await fromMirrors(
+      mirrors,
+      attachment.size,
+      (url) => downloadSealed(token, id, url),
+      (bytes) => matchesAttachmentHash(bytes, hash),
+      (nest, reason) => void api.reportNest(token, nest, hash, reason).catch(() => {}),
+    );
+
+    if (sealed) {
+      return sealed;
     }
   }
 
@@ -126,7 +171,7 @@ export function loadAttachment(token: string, attachment: Attachment): Promise<U
   let bytes = loaded.get(attachment.id);
 
   if (!bytes) {
-    bytes = fetchSealed(token, attachment.id).then((sealed) => openSealed(sealed, attachment));
+    bytes = fetchSealed(token, attachment).then((sealed) => openSealed(sealed, attachment));
     bytes.catch(() => loaded.delete(attachment.id));
     loaded.set(attachment.id, bytes);
 

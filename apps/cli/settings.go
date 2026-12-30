@@ -232,6 +232,21 @@ func (m model) settingsRows() []settingsRow {
 				value := !m.user.User.ReadReceipts
 				return m.setPrivacy(nil, &value)
 			}},
+	)
+
+	// Ostrich Nest: shown once the server has offered a nest.
+	if nestsSeen.Load() || m.cfg.MainServerOnly {
+		rows = append(rows, settingsRow{kind: rowToggle, id: "mainonly", icon: "⌂", label: "Use only the main server", on: m.cfg.MainServerOnly,
+			hint: "Off: files may download from volunteer servers that keep encrypted copies. They can't read or change them, but they see your IP address.",
+			action: func(m *model) tea.Cmd {
+				m.cfg.MainServerOnly = !m.cfg.MainServerOnly
+				mainServerOnly.Store(m.cfg.MainServerOnly)
+				m.cfg.save()
+				return nil
+			}})
+	}
+
+	rows = append(rows,
 
 		section("Notifications"),
 		settingsRow{kind: rowToggle, id: "bell", icon: "♪", label: "Bell for new messages", on: m.cfg.Bell,
