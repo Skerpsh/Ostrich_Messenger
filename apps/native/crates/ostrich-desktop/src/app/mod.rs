@@ -1,11 +1,17 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod groups;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ostrich_core::api::{self, ApiError, Chat, Client, ClientConfig, Message, NewMessage};
 use ostrich_core::crypto::{self, PrivateKey};
+use ostrich_core::group::{self as group_crypto, GroupKey};
+use ostrich_core::groups::SignedGroup;
+use ostrich_core::known::KnownKeys;
 use ostrich_core::lock::{AppLock, PinResult};
 use ostrich_core::realtime::{Connection, Event};
 use ostrich_core::store::{LocalStore, new_device_key};
@@ -16,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::secrets::{Secrets, StoredSession};
 use crate::view::{self, Me};
-use crate::{AppTray, AppWindow, ChatItem, MessageItem, Palette, Theme};
+use crate::{AppTray, AppWindow, ChatItem, Groups, MessageItem, Palette, Theme};
 use slint::language::ColorScheme;
 
 const CLIENT_NAME: &str = "desktop";
@@ -46,6 +52,32 @@ struct State {
     editing: Option<String>,
     new_ostrich_id: Option<Zeroizing<String>>,
     realtime: Option<mpsc::UnboundedSender<Command>>,
+    /// The groups' keys this device could check, by chat and epoch.
+    group_keys: HashMap<String, BTreeMap<u32, GroupKey>>,
+    keys_loading: HashSet<String>,
+    /// Groups with a key from someone whose account key changed.
+    distrusted: HashSet<String>,
+    /// The groups' signed members as last checked.
+    signed: HashMap<String, SignedGroup>,
+    /// The keys each contact had when this device first saw them.
+    known: KnownKeys,
+}
+
+impl State {
+    fn me(&self) -> Option<Me<'_>> {
+        let acc = self.account.as_ref()?;
+        Some(Me {
+            id: &acc.user_id,
+            private_key: &acc.private_key,
+            group_keys: &self.group_keys,
+            signed: &self.signed,
+        })
+    }
+
+    fn open_chat(&self) -> Option<&Chat> {
+        let id = self.open.as_ref()?;
+        self.chats.iter().find(|c| &c.id == id)
+    }
 }
 
 enum Command {
@@ -168,6 +200,7 @@ impl Controller {
         w.on_logout(move || c.logout());
         let c = self.clone();
         w.on_lock(move || c.lock_now());
+        self.wire_groups(w);
     }
 
     fn lock(&self) -> AppLock<&LocalStore> {
@@ -327,6 +360,7 @@ impl Controller {
     /// Signed in (or unlocked): the signing key, the chats and the websocket.
     fn signed_in(&self) {
         let Some(acc) = self.client() else { return };
+        self.state.lock().unwrap().known = self.load_known(&acc.user_id);
         let c = self.clone();
         self.rt.spawn(async move {
             let _ = acc.client.set_signing_key(&acc.private_key).await;
@@ -439,8 +473,21 @@ impl Controller {
         match acc.client.chats().await {
             Ok(chats) => {
                 let chats: Vec<Chat> = chats.into_iter().filter(|c| c.kind != "room").collect();
-                self.state.lock().unwrap().chats = chats;
+                let added = {
+                    let mut s = self.state.lock().unwrap();
+                    let mut added = false;
+                    for c in chats.iter().filter(|c| c.kind == "direct" && !c.user_id.is_empty()) {
+                        added |= s.known.remember(&c.user_id, &c.public_key, &c.signing_key);
+                    }
+                    s.chats = chats;
+                    added
+                };
+                if added {
+                    self.save_known();
+                }
                 self.render_chats();
+                self.render_header();
+                self.load_group_keys();
             }
             Err(ApiError::SessionExpired) => self.logout(),
             Err(e) => {
@@ -453,11 +500,7 @@ impl Controller {
     fn render_chats(&self) {
         let (items, total) = {
             let s = self.state.lock().unwrap();
-            let Some(acc) = &s.account else { return };
-            let me = Me {
-                id: &acc.user_id,
-                private_key: &acc.private_key,
-            };
+            let Some(me) = s.me() else { return };
             let mut chats: Vec<&Chat> = s.chats.iter().collect();
             chats.sort_by(|a, b| {
                 let at = |c: &Chat| {
@@ -528,8 +571,13 @@ impl Controller {
         }
         self.render_chats();
         self.render_header();
+        let is_group = self.state.lock().unwrap().open_chat().is_some_and(|c| c.kind == "group");
+        if is_group {
+            self.check_group(&id);
+        }
         let idc = id.clone();
         self.ui(move |w| {
+            w.global::<Groups>().set_overlay("".into());
             w.set_selected_chat(idc.into());
             w.set_editing("".into());
             w.set_draft("".into());
@@ -558,6 +606,25 @@ impl Controller {
                     c.ui(move |w| w.set_status(text.into()));
                 }
             }
+        });
+    }
+
+    /// No chat open (the group was left).
+    fn close_chat(&self) {
+        let previous = {
+            let mut s = self.state.lock().unwrap();
+            s.messages.clear();
+            s.pending.clear();
+            s.open.take()
+        };
+        if let (Some(tx), Some(p)) = (&self.state.lock().unwrap().realtime, previous) {
+            let _ = tx.send(Command::Leave(p));
+        }
+        self.ui(|w| {
+            w.global::<Groups>().set_overlay("".into());
+            w.global::<Groups>().set_banner("".into());
+            w.set_selected_chat("".into());
+            w.set_messages(ModelRc::default());
         });
     }
 
@@ -601,9 +668,9 @@ impl Controller {
     }
 
     fn render_header(&self) {
-        let (title, subtitle) = {
+        let header = {
             let s = self.state.lock().unwrap();
-            let Some(chat) = s.open.as_ref().and_then(|id| s.chats.iter().find(|c| &c.id == id)) else {
+            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else {
                 return;
             };
             let subtitle = if chat.kind == "group" {
@@ -620,25 +687,71 @@ impl Controller {
                     .map(|t| format!("last seen {}", view::short_time(t)))
                     .unwrap_or_default()
             };
-            (view::chat_title(chat), subtitle)
+            let key_changed = chat.kind == "direct" && s.known.changed(&chat.user_id, &chat.public_key, &chat.signing_key);
+            let (banner, danger) = if key_changed {
+                (
+                    format!("The security key of @{} has changed. Compare the safety code.", chat.username),
+                    true,
+                )
+            } else if chat.kind == "group" && s.distrusted.contains(&chat.id) {
+                (
+                    "A key of this group came from someone whose security key has changed, so it is not used.".to_owned(),
+                    true,
+                )
+            } else if chat.kind == "group" && !s.group_keys.get(&chat.id).is_some_and(|k| k.contains_key(&chat.key_epoch)) {
+                (
+                    "This group's key has not reached this device yet: a member's app shares it when they are online.".to_owned(),
+                    false,
+                )
+            } else if let Some(signed) = s.signed.get(&chat.id) {
+                signed.trouble()
+            } else {
+                (String::new(), false)
+            };
+            let safety = if chat.kind == "direct" && !chat.public_key.is_empty() {
+                let own_public = crypto::public_key_of(me.private_key);
+                let code = if chat.signing_key.is_empty() {
+                    crypto::safety_code(&own_public, &chat.public_key)
+                } else {
+                    crypto::safety_code_v2(
+                        &own_public,
+                        &crypto::signing_key_of(me.private_key),
+                        &chat.public_key,
+                        &chat.signing_key,
+                    )
+                };
+                code.map(|groups| groups.chunks(4).map(|row| row.join(" ")).collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            (
+                view::chat_title(&me, chat),
+                subtitle,
+                banner,
+                danger,
+                key_changed,
+                safety,
+                chat.username.clone(),
+            )
         };
+        let (title, subtitle, banner, danger, key_changed, safety, peer) = header;
         self.ui(move |w| {
             w.set_chat_title(title.into());
             w.set_chat_subtitle(subtitle.into());
+            let g = w.global::<Groups>();
+            g.set_banner(banner.into());
+            g.set_banner_danger(danger);
+            g.set_key_changed(key_changed);
+            g.set_safety_code(safety.into());
+            g.set_peer(peer.into());
         });
     }
 
     fn render_messages(&self, scroll: bool) {
         let (items, has_more) = {
             let s = self.state.lock().unwrap();
-            let (Some(acc), Some(open)) = (&s.account, &s.open) else { return };
-            let Some(chat) = s.chats.iter().find(|c| &c.id == open) else {
-                return;
-            };
-            let me = Me {
-                id: &acc.user_id,
-                private_key: &acc.private_key,
-            };
+            let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
             let mut items: Vec<MessageItem> = s
                 .messages
                 .iter()
@@ -669,6 +782,64 @@ impl Controller {
 
     // --- sending ---
 
+    /// A message's content for the chat: with the group's current key, or
+    /// for the other member (or for oneself, in Saved messages).
+    fn encrypt_for(&self, chat: &Chat, id: &str, text: &str) -> Result<String, String> {
+        let s = self.state.lock().unwrap();
+        let acc = s.account.as_ref().ok_or("not signed in")?;
+        if chat.kind == "group" {
+            let key = s
+                .group_keys
+                .get(&chat.id)
+                .and_then(|k| k.get(&chat.key_epoch))
+                .ok_or("The group's key has not reached this device yet")?;
+            return Ok(group_crypto::encrypt_group_message(
+                text,
+                id,
+                &acc.user_id,
+                key,
+                chat.key_epoch,
+                &chat.id,
+            ));
+        }
+        let peer_key = if chat.kind == "saved" {
+            crypto::public_key_of(&acc.private_key)
+        } else {
+            chat.public_key.clone()
+        };
+        crypto::encrypt_message(text, id, &acc.user_id, &acc.private_key, &peer_key, &chat.id).map_err(|e| e.to_string())
+    }
+
+    /// The server refused a group message: the key changed, or someone left
+    /// and the next key is due. Fetches the keys (making the next one if
+    /// needed) and encrypts the text again.
+    async fn encrypt_again(&self, acc: &Account, chat_id: &str, id: &str, text: &str) -> Result<String, String> {
+        let (mut keys, mut known) = {
+            let s = self.state.lock().unwrap();
+            (s.group_keys.get(chat_id).cloned().unwrap_or_default(), s.known.clone())
+        };
+        let me = ostrich_core::groups::Me {
+            id: &acc.user_id,
+            private_key: &acc.private_key,
+        };
+        let (chat, epoch) = acc
+            .client
+            .key_to_send(me, chat_id, &mut keys, &mut known)
+            .await
+            .map_err(|e| error_text(&e))?;
+        let content = group_crypto::encrypt_group_message(text, id, &acc.user_id, &keys[&epoch], epoch, chat_id);
+        {
+            let mut s = self.state.lock().unwrap();
+            s.group_keys.insert(chat_id.to_owned(), keys);
+            s.known = known;
+            if let Some(c) = s.chats.iter_mut().find(|c| c.id == chat_id) {
+                *c = chat;
+            }
+        }
+        self.save_known();
+        Ok(content)
+    }
+
     fn send(&self) {
         let Some(w) = self.window.upgrade() else { return };
         let text = w.get_draft().to_string();
@@ -677,33 +848,41 @@ impl Controller {
             return;
         }
         let Some(acc) = self.client() else { return };
-        let (chat, editing) = {
+        let (chat, editing, key_changed) = {
             let s = self.state.lock().unwrap();
-            let Some(chat) = s.open.as_ref().and_then(|id| s.chats.iter().find(|c| &c.id == id)).cloned() else {
+            let Some(chat) = s.open_chat().cloned() else {
                 return;
             };
-            (chat, s.editing.clone())
+            let changed = chat.kind == "direct" && s.known.changed(&chat.user_id, &chat.public_key, &chat.signing_key);
+            (chat, s.editing.clone(), changed)
         };
-        if chat.kind == "group" {
-            w.set_status("Groups come with the next stage of this app".into());
+        if key_changed {
             return;
         }
-        let peer_key = if chat.kind == "saved" {
-            crypto::public_key_of(&acc.private_key)
-        } else {
-            chat.public_key.clone()
+        let id = editing.clone().unwrap_or_else(crypto::new_message_id);
+        let content = match self.encrypt_for(&chat, &id, &text) {
+            Ok(c) => c,
+            Err(e) => {
+                w.set_status(e.into());
+                return;
+            }
         };
         w.set_draft("".into());
         w.set_editing("".into());
+        let group = chat.kind == "group";
 
-        if let Some(id) = editing {
+        if editing.is_some() {
             self.state.lock().unwrap().editing = None;
             let c = self.clone();
             self.rt.spawn(async move {
-                let Ok(content) = crypto::encrypt_message(&text, &id, &acc.user_id, &acc.private_key, &peer_key, &chat.id) else {
-                    return;
-                };
-                match acc.client.edit_message(&chat.id, &id, &content).await {
+                let mut result = acc.client.edit_message(&chat.id, &id, &content).await;
+                if group && is_group_key_error(&result) {
+                    match c.encrypt_again(&acc, &chat.id, &id, &text).await {
+                        Ok(again) => result = acc.client.edit_message(&chat.id, &id, &again).await,
+                        Err(e) => return c.ui(move |w| w.set_status(e.into())),
+                    }
+                }
+                match result {
                     Ok(updated) => c.upsert(updated),
                     Err(e) => {
                         let t = error_text(&e);
@@ -714,15 +893,6 @@ impl Controller {
             return;
         }
 
-        let id = crypto::new_message_id();
-        let content = match crypto::encrypt_message(&text, &id, &acc.user_id, &acc.private_key, &peer_key, &chat.id) {
-            Ok(c) => c,
-            Err(e) => {
-                w.set_status(e.to_string().into());
-                w.set_draft(text.into());
-                return;
-            }
-        };
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default();
@@ -739,26 +909,34 @@ impl Controller {
 
         let c = self.clone();
         self.rt.spawn(async move {
-            let result = acc
-                .client
-                .send_message(
-                    &chat.id,
-                    &NewMessage {
-                        id: id.clone(),
-                        content,
-                        ..Default::default()
-                    },
-                )
-                .await;
+            let new = |content: String| NewMessage {
+                id: id.clone(),
+                content,
+                ..Default::default()
+            };
+            let mut result = acc.client.send_message(&chat.id, &new(content)).await;
+            if group && is_group_key_error(&result) {
+                result = match c.encrypt_again(&acc, &chat.id, &id, &text).await {
+                    Ok(again) => {
+                        if let Some(p) = c.state.lock().unwrap().pending.iter_mut().find(|p| p.message.id == id) {
+                            p.message.content = again.clone();
+                        }
+                        acc.client.send_message(&chat.id, &new(again)).await
+                    }
+                    Err(e) => Err(ApiError::Invalid(e)),
+                };
+            }
             match result {
                 Ok(sent) => {
                     c.state.lock().unwrap().pending.retain(|p| p.message.id != id);
                     c.upsert(sent);
                 }
-                Err(_) => {
+                Err(e) => {
                     if let Some(p) = c.state.lock().unwrap().pending.iter_mut().find(|p| p.message.id == id) {
                         p.failed = true;
                     }
+                    let t = error_text(&e);
+                    c.ui(move |w| w.set_status(t.into()));
                     c.render_messages(false);
                 }
             }
@@ -946,7 +1124,7 @@ impl Controller {
                         own,
                         chat.is_some(),
                         chat.is_some_and(|c| c.muted),
-                        chat.map(view::chat_title),
+                        chat.zip(s.me()).map(|(c, me)| view::chat_title(&me, c)),
                     )
                 };
                 if !known {
@@ -1008,6 +1186,11 @@ impl Controller {
             _ => {}
         }
     }
+}
+
+/// The server refused a group message because of its key.
+fn is_group_key_error<T>(result: &Result<T, ApiError>) -> bool {
+    matches!(result, Err(ApiError::Server { code, .. }) if code == "group_key_changed" || code == "group_key_rotation_needed")
 }
 
 fn set_dark(w: &AppWindow, dark: bool) {
