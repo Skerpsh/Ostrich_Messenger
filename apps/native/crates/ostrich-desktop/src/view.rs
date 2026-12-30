@@ -61,6 +61,13 @@ pub fn short_time(rfc3339: &str) -> String {
     }
 }
 
+/// "23.10 14:05": a moment that may be another day.
+pub fn date_time(rfc3339: &str) -> String {
+    local_time(rfc3339)
+        .map(|t| format!("{:02}.{:02} {:02}:{:02}", t.day(), u8::from(t.month()), t.hour(), t.minute()))
+        .unwrap_or_default()
+}
+
 pub fn clock(rfc3339: &str) -> String {
     local_time(rfc3339)
         .map(|t| format!("{:02}:{:02}", t.hour(), t.minute()))

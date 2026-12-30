@@ -2,7 +2,7 @@
 // src/ (Rust); this file only lays out what it is given and reports what the
 // user does through callbacks.
 
-import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint, ScrollView, Switch, CheckBox } from "std-widgets.slint";
+import { LineEdit, Button, TextEdit, ListView, Palette, AboutSlint, ScrollView, Switch, CheckBox, SpinBox } from "std-widgets.slint";
 export { Palette }
 
 // The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
@@ -220,6 +220,48 @@ export global Devices {
     callback approve();
 }
 
+export struct RequestItem {
+    id: string,
+    text: string,
+}
+
+export struct FriendItem {
+    setup-id: string,
+    title: string,
+    text: string,
+    // They asked, and this account has not approved yet.
+    asking: bool,
+}
+
+// Recovery through friends: this account's guardians, the friends it
+// guards, and, logged out, asking the guardians.
+export global Recovery {
+    in property <string> summary;
+    in property <[RequestItem]> requests;
+    in property <[ChatChoice]> candidates;
+    in property <int> picked;
+    in-out property <int> threshold;
+    in-out property <string> ostrich-id;
+    in property <[FriendItem]> friends;
+    in property <string> notice;
+    callback toggle(string);
+    callback save(string, int);
+    callback remove();
+    callback not-me(string);
+    callback approve(string, string);
+    // Logged out.
+    in property <string> asking;
+    in property <string> code;
+    in property <string> progress;
+    in property <bool> ready;
+    in property <bool> over;
+    callback ask(string, string);
+    callback finish(string);
+    callback forget();
+    // Goes to a logged-out screen ("recover", "login").
+    callback show(string);
+}
+
 export struct MemberItem {
     id: string,
     name: string,
@@ -326,6 +368,7 @@ component LoginScreen inherits Rectangle {
     in-out property <string> ostrich-id;
     callback login();
     callback register();
+    callback forgot();
     background: Theme.bg;
 
     VerticalLayout {
@@ -387,9 +430,14 @@ component LoginScreen inherits Rectangle {
                     }
                     if !registering: HorizontalLayout {
                         alignment: center;
+                        spacing: 16px;
                         LinkButton {
                             text: "Log in with a QR code";
                             clicked => { Devices.start-qr(); }
+                        }
+                        LinkButton {
+                            text: "Forgot your OstrichID?";
+                            clicked => { root.forgot(); }
                         }
                     }
                 }
@@ -471,6 +519,112 @@ component QrLoginScreen inherits Rectangle {
     }
 }
 
+// Logged out without the OstrichID: the guardians are asked, then give it back.
+component RecoverScreen inherits Rectangle {
+    in property <bool> busy;
+    in property <string> error;
+    in property <bool> waiting;
+    in-out property <string> username;
+    in-out property <string> password;
+    callback back();
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 440px;
+                background: Theme.panel;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 12px;
+                    Text {
+                        text: "Recover through friends";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    if !root.waiting: Text {
+                        text: "If you chose guardians, they can give your OstrichID back. Each of them gets a message; after a day, enough of them can approve.";
+                        color: Theme.text-soft;
+                        wrap: word-wrap;
+                    }
+                    if !root.waiting: LineEdit {
+                        placeholder-text: "Username";
+                        text <=> root.username;
+                    }
+                    if !root.waiting: LineEdit {
+                        placeholder-text: "Password";
+                        input-type: InputType.password;
+                        text <=> root.password;
+                        accepted => { Recovery.ask(root.username, root.password); }
+                    }
+                    if root.waiting: Text {
+                        text: "Recovering @" + Recovery.asking + ". Call your guardians and read them this code:";
+                        color: Theme.text-soft;
+                        wrap: word-wrap;
+                    }
+                    if root.waiting: Text {
+                        text: Recovery.code;
+                        color: Theme.text;
+                        font-size: 28px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        accessible-label: "Code " + Recovery.code;
+                    }
+                    if root.waiting && Recovery.progress != "": Text {
+                        text: Recovery.progress;
+                        color: Recovery.over ? Theme.danger : Theme.text-soft;
+                        wrap: word-wrap;
+                    }
+                    if root.waiting && Recovery.ready: Text {
+                        text: "Enter your password to log in: you get a new OstrichID, and your other devices are logged out.";
+                        color: Theme.text-soft;
+                        wrap: word-wrap;
+                    }
+                    if root.waiting && Recovery.ready: LineEdit {
+                        placeholder-text: "Password";
+                        input-type: InputType.password;
+                        text <=> root.password;
+                        accepted => { Recovery.finish(root.password); }
+                    }
+                    if root.error != "": Text {
+                        text: root.error;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                    if !root.waiting || Recovery.ready: PrimaryButton {
+                        text: root.busy ? "…" : root.waiting ? "Log in" : "Ask my guardians";
+                        enabled: !root.busy;
+                        clicked => {
+                            if (root.waiting) {
+                                Recovery.finish(root.password);
+                            } else {
+                                Recovery.ask(root.username, root.password);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: root.waiting ? "Start again" : "Back";
+                            clicked => {
+                                if (root.waiting) {
+                                    Recovery.forget();
+                                } else {
+                                    root.back();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The OstrichID of a new account, shown once.
 component NewIdScreen inherits Rectangle {
     in property <string> ostrich-id;
@@ -495,7 +649,7 @@ component NewIdScreen inherits Rectangle {
                         color: Theme.text;
                     }
                     Text {
-                        text: "It is your account's key and is shown only now. Write it down and keep it safe: without it you cannot log in on another device, and nobody can recover it for you.";
+                        text: "You need it to log in, together with your username and password. It is shown only this once: if you lose it, only friends you choose as guardians (Settings, Recovery through friends) can give it back. Save it somewhere safe, such as a password manager.";
                         wrap: word-wrap;
                         color: Theme.text-soft;
                     }
@@ -1483,6 +1637,68 @@ component SettingsDialog inherits Dialog {
                 }
                 if Devices.notice != "": Note { text: Devices.notice; }
 
+                if !Prefs.duress: SectionTitle { text: "Recovery through friends"; }
+                if !Prefs.duress: Note { text: "If you lose your OstrichID, guardians you trust can give it back: it is split among them, and only enough of them together can rebuild it. " + Recovery.summary; }
+                for request in Recovery.requests: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: request.text; color: Theme.danger; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: start;
+                        LinkButton { width: 80px; text: "It's not me"; clicked => { Recovery.not-me(request.id); } }
+                    }
+                }
+                if !Prefs.duress && Recovery.candidates.length > 0: Text {
+                    text: "Choose " + 2 + " to " + 10 + " guardians among your chats:";
+                    color: Theme.text;
+                }
+                if !Prefs.duress: VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for person in Recovery.candidates: HorizontalLayout {
+                        alignment: start;
+                        Chip {
+                            text: person.title;
+                            selected: person.picked;
+                            clicked => { Recovery.toggle(person.id); }
+                        }
+                    }
+                }
+                if !Prefs.duress && Recovery.picked >= 2: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: "Needed to give it back:"; color: Theme.text; vertical-alignment: center; }
+                    SpinBox {
+                        width: 110px;
+                        minimum: 2;
+                        maximum: Recovery.picked;
+                        value <=> Recovery.threshold;
+                    }
+                    Text { text: "of " + Recovery.picked; color: Theme.text; vertical-alignment: center; }
+                }
+                if !Prefs.duress && Recovery.picked >= 2: LineEdit {
+                    placeholder-text: "Your OstrichID (it is not kept on this device)";
+                    text <=> Recovery.ostrich-id;
+                }
+                if !Prefs.duress: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    if Recovery.picked >= 2: LinkButton { width: 110px; text: "Save guardians"; clicked => { Recovery.save(Recovery.ostrich-id, Recovery.threshold); } }
+                    if Recovery.summary != "No guardians yet.": LinkButton { width: 120px; text: "Remove guardians"; clicked => { Recovery.remove(); } }
+                }
+                if !Prefs.duress && Recovery.friends.length > 0: Text { text: "Friends you are a guardian for"; color: Theme.text; }
+                for friend in Recovery.friends: VerticalLayout {
+                    spacing: 4px;
+                    property <string> typed;
+                    Text { text: friend.title; color: Theme.text; font-weight: 600; }
+                    Text { text: friend.text; color: friend.asking ? Theme.danger : Theme.text-soft; wrap: word-wrap; }
+                    if friend.asking: HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { placeholder-text: "The code on their screen"; text <=> typed; }
+                        LinkButton { width: 70px; text: "Approve"; clicked => { Recovery.approve(friend.setup-id, typed); } }
+                    }
+                }
+                if !Prefs.duress && Recovery.notice != "": Note { text: Recovery.notice; }
+
                 SectionTitle { text: "Account"; }
                 HorizontalLayout {
                     spacing: 16px;
@@ -1592,12 +1808,14 @@ component ChatScreen inherits Rectangle {
                         clicked => { root.open-chat(chat.id); }
                     }
                 }
-                if Find.matches.length > 0: Text {
-                    text: "Messages";
-                    color: Theme.muted;
-                    font-size: 12px;
-                    font-weight: 600;
-                    x: 14px;
+                if Find.matches.length > 0: HorizontalLayout {
+                    padding-left: 14px;
+                    Text {
+                        text: "Messages";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
                 }
                 if Find.matches.length > 0: ListView {
                     for found in Find.matches: Rectangle {
@@ -2035,6 +2253,15 @@ export component AppWindow inherits Window {
         ostrich-id <=> root.login-ostrich-id;
         login => { root.login(); }
         register => { root.register(); }
+        forgot => { Recovery.show("recover"); }
+    }
+    if screen == "recover" || screen == "recover-wait": RecoverScreen {
+        busy: root.busy;
+        error: root.error;
+        waiting: root.screen == "recover-wait";
+        username <=> root.login-username;
+        password <=> root.login-password;
+        back => { Recovery.show("login"); }
     }
     if screen == "qr-login": QrLoginScreen {
         error: root.error;
