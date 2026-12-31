@@ -2,7 +2,9 @@
 //! `cargo run --example peer -- http://localhost:3000 <their username> <text>...`
 //! registers a new account, opens a chat with them and sends each text,
 //! end-to-end encrypted, then prints what they answer for a minute. A text
-//! `file:<path>` sends that file instead, `voice:<path>` as a voice message.
+//! `file:<path>` sends that file instead, `voice:<path>` as a voice message,
+//! `link:<url>|<title>|<description>|<picture path>` the address with a
+//! preview as the phones make it.
 
 use ostrich_core::api::{Client, ClientConfig, NewMessage};
 use ostrich_core::crypto::{self, Decrypted};
@@ -35,6 +37,43 @@ async fn main() {
         let mut attachments = Vec::new();
         let mut plain = text.clone();
         let voice = text.starts_with("voice:");
+        if let Some(spec) = text.strip_prefix("link:") {
+            let mut parts = spec.split('|');
+            let (url, title, description, picture) = (
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+                parts.next(),
+            );
+            let image = match picture {
+                Some(path) => {
+                    let bytes = std::fs::read(path).unwrap();
+                    let up = client.upload_attachment(&bytes).await.unwrap();
+                    attachments.push(up.id.clone());
+                    Some(Attachment {
+                        id: up.id,
+                        key: up.key,
+                        hash: up.hash,
+                        name: "preview.jpg".into(),
+                        mime: "image/jpeg".into(),
+                        size: bytes.len() as i64,
+                        ..Default::default()
+                    })
+                }
+                None => None,
+            };
+            plain = payload::encode_payload(&Payload {
+                text: format!("Look at this: {url}"),
+                link: Some(payload::LinkPreview {
+                    url: url.into(),
+                    title: title.into(),
+                    description: description.into(),
+                    site: String::new(),
+                    image,
+                }),
+                ..Default::default()
+            });
+        }
         if let Some(path) = text.strip_prefix("file:").or_else(|| text.strip_prefix("voice:")) {
             let bytes = std::fs::read(path).unwrap();
             let up = client.upload_attachment(&bytes).await.unwrap();

@@ -117,6 +117,8 @@ impl Controller {
         f.on_open(move |message, file| c.open_file(message.to_string(), file.to_string()));
         let c = self.clone();
         f.on_save(move |message, file| c.save_file(message.to_string(), file.to_string()));
+        let c = self.clone();
+        f.on_step_photo(move |file, step| c.step_photo(&file, step));
     }
 
     /// Files leave with the chat they were chosen for.
@@ -326,12 +328,47 @@ impl Controller {
         if !view::is_image(&a.mime) {
             return self.save_file(message_id, file_id);
         }
+        self.show_photo(message_id, a);
+    }
+
+    /// The open chat's pictures, oldest first, with their messages' ids.
+    fn chat_photos(&self) -> Vec<(String, Attachment)> {
+        let s = self.state.lock().unwrap();
+        let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else {
+            return Vec::new();
+        };
+        s.messages
+            .iter()
+            .filter_map(|m| view::payload_of(&me, chat, m).map(|p| (m.id.clone(), p.attachments)))
+            .flat_map(|(id, list)| list.into_iter().filter(|a| view::is_image(&a.mime)).map(move |a| (id.clone(), a)))
+            .collect()
+    }
+
+    /// The viewer's previous (-1) or next (1) picture of the chat.
+    fn step_photo(&self, current: &str, step: i32) {
+        let photos = self.chat_photos();
+        let Some(i) = photos.iter().position(|(_, a)| a.id == current) else {
+            return;
+        };
+        let Some((message_id, a)) = i.checked_add_signed(step as isize).and_then(|j| photos.get(j)).cloned() else {
+            return;
+        };
+        self.show_photo(message_id, a);
+    }
+
+    fn show_photo(&self, message_id: String, a: Attachment) {
         let Some(acc) = self.client() else { return };
+        let photos = self.chat_photos();
+        let index = photos.iter().position(|(_, p)| p.id == a.id).unwrap_or(0);
+        let count = photos.len().max(1);
         let name = a.name.clone();
+        let file_id = a.id.clone();
         self.ui(move |w| {
             let f = w.global::<Files>();
             f.set_viewer(Image::default());
             f.set_viewer_name(name.into());
+            f.set_viewer_index(index as i32);
+            f.set_viewer_count(count as i32);
             f.set_viewer_message(message_id.into());
             f.set_viewer_file(file_id.into());
             f.set_viewer_error("".into());

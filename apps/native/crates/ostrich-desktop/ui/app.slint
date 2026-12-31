@@ -133,6 +133,11 @@ export global Files {
     in property <string> viewer-message;
     in property <string> viewer-file;
     in property <string> viewer-error;
+    // Which of the chat's pictures it is, of how many.
+    in property <int> viewer-index;
+    in property <int> viewer-count;
+    // The viewer's file and -1 (previous) or 1 (next).
+    callback step-photo(string, int);
     // The voice message playing (a file's id), and how far.
     in property <string> playing;
     in property <bool> paused;
@@ -203,6 +208,15 @@ export struct MessageItem {
     entry-detail: string,
     entry-note: string,
     entry-missed: bool,
+    // The preview of its link, made by the sender's phone: the site, title,
+    // description and picture (height over width).
+    link-url: string,
+    link-site: string,
+    link-title: string,
+    link-description: string,
+    link-image: image,
+    link-has-image: bool,
+    link-ratio: float,
 }
 
 export struct AccentChip {
@@ -2639,6 +2653,69 @@ component Bubble inherits VerticalLayout {
                                 accessible-label: message.text;
                                 link-clicked(link) => { root.action("link", link); }
                             }
+                            // features/chat/link-card.tsx: a click opens the link.
+                            if message.link-url != "" && message.entry-title == "": Rectangle {
+                                max-width: 360px;
+                                border-radius: 8px;
+                                clip: true;
+                                background: root.mine ? #0000001f : Theme.panel-alt;
+                                opacity: card-touch.has-hover || card-touch.pressed ? 0.85 : 1;
+                                accessible-role: button;
+                                accessible-label: message.link-title + ", " + message.link-site;
+                                accessible-action-default => { root.action("link", message.link-url); }
+                                card-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.action("link", message.link-url); }
+                                }
+                                Rectangle {
+                                    x: 0;
+                                    width: 3px;
+                                    background: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                }
+                                VerticalLayout {
+                                    padding-left: 13px;
+                                    padding-right: 10px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    spacing: 2px;
+                                    Text {
+                                        text: message.link-site;
+                                        color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: message.link-title;
+                                        color: root.fg;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        overflow: elide;
+                                        max-height: 2 * 20px;
+                                    }
+                                    if message.link-description != "": Text {
+                                        text: message.link-description;
+                                        color: root.fg;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                        overflow: elide;
+                                        max-height: 3 * 19px;
+                                    }
+                                    if message.link-has-image: Rectangle {
+                                        height: self.width * clamp(message.link-ratio, 0.4, 1.25);
+                                        border-radius: 6px;
+                                        clip: true;
+                                        background: root.mine ? #0000001f : Theme.line;
+                                        Image {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            source: message.link-image;
+                                            image-fit: cover;
+                                        }
+                                    }
+                                }
+                            }
                             if message.look: HorizontalLayout {
                                 alignment: start;
                                 padding-top: 4px;
@@ -3189,13 +3266,70 @@ component ForwardDialog inherits Dialog {
 }
 
 // A photo of a message, large, over the window.
+// The photo viewer's round buttons (features/chat/photo-viewer.tsx).
+component ViewerButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    opacity: touch.pressed ? 0.7 : 1;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon { text: root.icon; size: 25px; color: #ffffff; }
+}
+
+component ViewerArrow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> shown;
+    callback clicked();
+    width: 56px;
+    height: 56px;
+    border-radius: 28px;
+    background: touch.has-hover ? #ffffff2e : #ffffff1f;
+    animate background { duration: 120ms; }
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: 160ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon { text: root.icon; size: 30px; color: #ffffff; }
+}
+
 component PhotoViewer inherits Rectangle {
-    background: #000000e0;
+    property <bool> open;
+    Timer {
+        interval: 1ms;
+        running: !root.open;
+        triggered => { root.open = true; }
+    }
+    background: #000000e6;
+    opacity: self.open ? 1 : 0;
+    animate opacity { duration: 180ms; easing: ease-out; }
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 Groups.overlay = "";
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                Files.step-photo(Files.viewer-file, -1);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                Files.step-photo(Files.viewer-file, 1);
                 return accept;
             }
             reject
@@ -3205,23 +3339,25 @@ component PhotoViewer inherits Rectangle {
         clicked => { Groups.overlay = ""; }
     }
     VerticalLayout {
-        padding: 16px;
-        spacing: 8px;
+        // The counter, save and close.
         HorizontalLayout {
-            spacing: 16px;
+            padding: 8px;
+            padding-left: 16px;
             Text {
-                text: Files.viewer-name;
+                text: (Files.viewer-index + 1) + " / " + Files.viewer-count;
                 color: #ffffff;
-                overflow: elide;
-                horizontal-stretch: 1;
+                font-size: 15px;
                 vertical-alignment: center;
+                horizontal-stretch: 1;
             }
-            SmallButton {
-                text: "Save";
+            ViewerButton {
+                icon: Ic.download-outline;
+                label: "Save the photo";
                 clicked => { Files.save(Files.viewer-message, Files.viewer-file); }
             }
-            SmallButton {
-                text: "Close";
+            ViewerButton {
+                icon: Ic.close;
+                label: "Close";
                 clicked => { Groups.overlay = ""; }
             }
         }
@@ -3240,6 +3376,32 @@ component PhotoViewer inherits Rectangle {
                 color: Files.viewer-error != "" ? Theme.danger : #ffffffb0;
             }
         }
+        Text {
+            text: Files.viewer-name;
+            color: #ffffffbf;
+            font-size: 13px;
+            horizontal-alignment: center;
+            overflow: elide;
+            height: 40px;
+            vertical-alignment: center;
+        }
+    }
+    // Always there: the one with nowhere to go fades out.
+    ViewerArrow {
+        x: 16px;
+        y: (root.height - self.height) / 2;
+        icon: Ic.chevron-back;
+        label: "Previous photo";
+        shown: Files.viewer-index > 0;
+        clicked => { Files.step-photo(Files.viewer-file, -1); }
+    }
+    ViewerArrow {
+        x: root.width - self.width - 16px;
+        y: (root.height - self.height) / 2;
+        icon: Ic.chevron-forward;
+        label: "Next photo";
+        shown: Files.viewer-index < Files.viewer-count - 1;
+        clicked => { Files.step-photo(Files.viewer-file, 1); }
     }
     init => { keys.focus(); }
 }

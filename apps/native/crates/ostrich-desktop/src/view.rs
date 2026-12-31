@@ -96,6 +96,11 @@ pub fn message_item(
 ) -> MessageItem {
     let shown = ostrich_core::show::message(me, chat, m, read_up_to, status);
     let entry = shown.entry.clone().unwrap_or_default();
+    let link_picture = shown
+        .link
+        .as_ref()
+        .and_then(|l| l.image.as_ref())
+        .map(|a| link_picture(a, files, to_load));
     MessageItem {
         entry_icon: crate::icons::glyph(&entry.icon).into(),
         entry_title: entry.title.into(),
@@ -123,6 +128,13 @@ pub fn message_item(
         editable: shown.editable,
         system: shown.system,
         look: shown.look,
+        link_url: shown.link.as_ref().map(|l| l.url.clone()).unwrap_or_default().into(),
+        link_site: shown.link.as_ref().map(ostrich_core::show::link_site).unwrap_or_default().into(),
+        link_title: shown.link.as_ref().map(|l| l.title.clone()).unwrap_or_default().into(),
+        link_description: shown.link.as_ref().map(|l| l.description.clone()).unwrap_or_default().into(),
+        link_has_image: link_picture.is_some(),
+        link_image: link_picture.as_ref().map(|(image, _)| image.clone()).unwrap_or_default(),
+        link_ratio: link_picture.map_or(1.0 / 1.91, |(_, ratio)| ratio),
         // Set over the whole list (group_rows).
         day: Default::default(),
         joined_above: false,
@@ -225,6 +237,27 @@ fn file_items(list: &[Attachment], files: &Files, to_load: &mut Vec<Attachment>)
             item
         })
         .collect()
+}
+
+/// A link card's picture as loaded so far (empty meanwhile), and its height
+/// over its width.
+fn link_picture(a: &Attachment, files: &Files, to_load: &mut Vec<Attachment>) -> (Image, f32) {
+    let ratio = if a.width > 0 && a.height > 0 {
+        a.height as f32 / a.width as f32
+    } else {
+        1.0 / 1.91
+    };
+    match files.get(&a.id) {
+        Some(Picture::Ready(buffer)) => (
+            Image::from_rgba8(buffer.clone()),
+            buffer.height() as f32 / buffer.width().max(1) as f32,
+        ),
+        Some(_) => (Image::default(), ratio),
+        None => {
+            to_load.push(a.clone());
+            (Image::default(), ratio)
+        }
+    }
 }
 
 /// Reactions by emoji: the apps' eight first, in their order, then the rest.

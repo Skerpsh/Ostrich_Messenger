@@ -486,6 +486,8 @@ pub struct Shown {
     pub reactions: Vec<ReactionCount>,
     /// A call or a sealed letter not opened yet, drawn as a card.
     pub entry: Option<Entry>,
+    /// The preview of its link, made by the sender's phone.
+    pub link: Option<payload::LinkPreview>,
 }
 
 /// A call or an unopened letter in a bubble: an icon, a title and up to two
@@ -628,6 +630,7 @@ pub fn message(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, stat
                 shown.text = text;
                 shown.files_line = files_line;
                 shown.attachments = p.attachments.clone();
+                shown.link = p.link.clone();
                 if !p.forwarded_from.is_empty() {
                     shown.forwarded = format!("Forwarded from @{}", p.forwarded_from);
                 }
@@ -695,6 +698,34 @@ pub fn message(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, stat
     shown
 }
 
+/// A link card's first line: the address's own host (what the card opens),
+/// after the site's name when the sender's app gave another one
+/// (features/chat/link-card.tsx).
+pub fn link_site(link: &payload::LinkPreview) -> String {
+    let host = link_host(&link.url);
+    if !link.site.is_empty() && link.site.to_lowercase() != host {
+        format!("{} · {host}", link.site)
+    } else {
+        host
+    }
+}
+
+/// An address's host name, without "www.".
+fn link_host(url: &str) -> String {
+    let Some((_, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host.starts_with('[') {
+        host.split_inclusive(']').next().unwrap_or(host)
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    let host = host.to_lowercase();
+    host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
+}
+
 #[cfg(test)]
 mod countdown_tests {
     use super::countdown;
@@ -708,5 +739,25 @@ mod countdown_tests {
         assert_eq!(countdown(86_400), "in 1 day");
         assert_eq!(countdown(65 * 86_400), "in 2 months 5 d");
         assert_eq!(countdown(800 * 86_400), "in 2 years 2 months");
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn link_sites() {
+        let link = |url: &str, site: &str| crate::payload::LinkPreview {
+            url: url.into(),
+            title: String::new(),
+            description: String::new(),
+            site: site.into(),
+            image: None,
+        };
+        assert_eq!(super::link_site(&link("https://www.example.com/a?b", "")), "example.com");
+        assert_eq!(
+            super::link_site(&link("https://user@Example.com:8080/", "Example.com")),
+            "example.com"
+        );
+        assert_eq!(super::link_site(&link("https://youtu.be/x", "YouTube")), "YouTube · youtu.be");
     }
 }
