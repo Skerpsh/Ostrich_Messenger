@@ -42,6 +42,8 @@ export struct ChatItem {
     mentioned: bool,
     // The profile picture, "" if none.
     avatar-id: string,
+    // People asking to join through the invite link (admins of a group).
+    join-requests: int,
 }
 
 // Profile pictures, loaded once each: the image for an id (empty until it
@@ -538,6 +540,34 @@ export global Groups {
     callback rename(string);
     callback leave();
     callback new-key();
+    // The invite link (admins): "" when there is none.
+    in property <string> invite;
+    in property <bool> invite-loading;
+    in-out property <bool> invite-copied;
+    in-out property <bool> invite-qr-shown;
+    in property <image> invite-qr;
+    // Who asks to join through it.
+    in property <[MemberItem]> requests;
+    in property <int> max-members: 50;
+    callback make-invite();
+    callback remove-invite();
+    callback copy-invite();
+    callback let-in(string);
+    callback decline(string);
+}
+
+// An invite link being opened.
+export global Join {
+    // "loading", "none", "requested", "member" or "error".
+    in property <string> status;
+    in property <string> title;
+    in property <string> text;
+    in property <string> error;
+    in property <string> chat-id;
+    in property <bool> busy;
+    callback ask();
+    callback cancel();
+    callback open-group();
 }
 
 component Field inherits VerticalLayout {
@@ -1051,6 +1081,25 @@ component ChatRow inherits Rectangle {
                         color: Theme.on-accent;
                         font-size: 12px;
                         font-weight: 700;
+                    }
+                }
+                if chat.join-requests > 0: Rectangle {
+                    min-width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    accessible-role: text;
+                    accessible-label: chat.join-requests + " asking to join";
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: chat.join-requests;
+                            color: Theme.accent;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 if chat.unread > 0: Rectangle {
@@ -1633,6 +1682,132 @@ component MemberRow inherits Rectangle {
     }
 }
 
+// The group's invite link and who asks to join through it (admins).
+component InviteBox inherits VerticalLayout {
+    spacing: 6px;
+    Text {
+        text: "Invite link";
+        color: Theme.text;
+        font-weight: 600;
+    }
+    Note { text: "Whoever opens it asks to join; an admin lets them in here."; }
+    if Groups.invite-loading: Note { text: "Loading…"; }
+    if !Groups.invite-loading && Groups.invite != "": Text {
+        text: Groups.invite;
+        color: Theme.text-soft;
+        font-size: 12px;
+        wrap: char-wrap;
+    }
+    if !Groups.invite-loading && Groups.invite != "": HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        LinkButton {
+            text: Groups.invite-copied ? "Copied" : "Copy";
+            clicked => { Groups.copy-invite(); }
+        }
+        LinkButton {
+            text: Groups.invite-qr-shown ? "Hide QR" : "QR code";
+            clicked => { Groups.invite-qr-shown = !Groups.invite-qr-shown; }
+        }
+        LinkButton {
+            text: "New link";
+            clicked => { Groups.make-invite(); }
+        }
+        LinkButton {
+            text: "Remove";
+            clicked => { Groups.remove-invite(); }
+        }
+    }
+    if !Groups.invite-loading && Groups.invite != "" && Groups.invite-qr-shown: HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 192px;
+            height: 192px;
+            background: white;
+            border-radius: 8px;
+            Image {
+            source: Groups.invite-qr;
+            width: 180px;
+            height: 180px;
+            image-rendering: pixelated;
+            accessible-role: image;
+            accessible-label: "QR code of the invite link";
+            }
+        }
+    }
+    if !Groups.invite-loading && Groups.invite == "": HorizontalLayout {
+        alignment: start;
+        LinkButton {
+            text: "Make an invite link";
+            clicked => { Groups.make-invite(); }
+        }
+    }
+    if Groups.requests.length > 0: Text {
+        text: "Asking to join (" + Groups.requests.length + ")";
+        color: Theme.text;
+        font-weight: 600;
+    }
+    for request in Groups.requests: HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        Text {
+            text: "@" + request.name;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if Groups.members.length < Groups.max-members: LinkButton {
+            width: 50px;
+            y: (parent.height - self.height) / 2;
+            text: "Let in";
+            clicked => { Groups.let-in(request.id); }
+        }
+        LinkButton {
+            width: 60px;
+            y: (parent.height - self.height) / 2;
+            text: "Decline";
+            clicked => { Groups.decline(request.id); }
+        }
+    }
+}
+
+// An invite link to a group, opened: asks to join, or takes it back.
+component JoinDialog inherits Dialog {
+    Heading { text: "Group invite"; }
+    if Join.status == "loading": Note { text: "Loading…"; }
+    if Join.status == "error": Note { text: Join.error; color: Theme.danger; }
+    if Join.status != "loading" && Join.status != "error": Text {
+        text: Join.title;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if Join.status != "loading" && Join.status != "error": Note { text: Join.text; }
+    if Join.status == "requested": Note { text: "Asked to join: waiting for an admin."; }
+    if Join.status == "member": PrimaryButton {
+        text: "Open the group";
+        enabled: Join.chat-id != "";
+        clicked => { Join.open-group(); }
+    }
+    if Join.status == "none": PrimaryButton {
+        text: Join.busy ? "Asking…" : "Ask to join";
+        enabled: !Join.busy;
+        clicked => { Join.ask(); }
+    }
+    if Join.status == "requested": HorizontalLayout {
+        alignment: start;
+        LinkButton {
+            text: "Take the request back";
+            clicked => { if (!Join.busy) { Join.cancel(); } }
+        }
+    }
+    if Join.status != "error" && Join.error != "": Text {
+        text: Join.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+}
+
 component GroupDialog inherits Dialog {
     card-width: 460px;
     property <string> name: Groups.group-name;
@@ -1685,6 +1860,7 @@ component GroupDialog inherits Dialog {
             clicked => { Groups.add-member(root.newcomer); root.newcomer = ""; }
         }
     }
+    if Groups.can-manage && !Groups.room: InviteBox { }
     if Groups.error != "": Text {
         text: Groups.error;
         color: Theme.danger;
@@ -3200,6 +3376,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "new-group": NewGroupDialog { }
     if Groups.overlay == "safety": SafetyDialog { }
     if Groups.overlay == "group": GroupDialog { }
+    if Groups.overlay == "join": JoinDialog { }
     if Groups.overlay == "rooms": RoomsDialog { }
     if Groups.overlay == "look": LookDialog { }
     if Groups.overlay == "settings": SettingsDialog { }

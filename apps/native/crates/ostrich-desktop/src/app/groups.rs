@@ -168,6 +168,7 @@ impl Controller {
         }
         if overlay == "group" {
             self.render_group_panel();
+            self.load_invites();
             let id = self.state.lock().unwrap().open.clone();
             if let Some(id) = id {
                 self.check_group(&id);
@@ -205,7 +206,7 @@ impl Controller {
 
     /// Runs a change of the group in the background, then reloads the
     /// chats and the group's members.
-    fn group_change<F, Fut>(&self, work: F)
+    pub(super) fn group_change<F, Fut>(&self, work: F)
     where
         F: FnOnce(Arc<Account>, Chat, KnownKeys) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Option<(u32, ostrich_core::group::GroupKey)>, ApiError>> + Send,
@@ -246,14 +247,14 @@ impl Controller {
     }
 
     /// The group's key and name as this device has them.
-    fn key_and_info(&self) -> Option<(ostrich_core::group::GroupKey, ostrich_core::group::GroupInfo)> {
+    pub(super) fn key_and_info(&self) -> Option<(ostrich_core::group::GroupKey, ostrich_core::group::GroupInfo)> {
         let s = self.state.lock().unwrap();
         let (me, chat) = (s.me()?, s.open_chat()?);
         let key = s.group_keys.get(&chat.id)?.get(&chat.key_epoch)?.clone();
         Some((key, view::group_info(&me, chat)?))
     }
 
-    fn missing_key(&self) {
+    pub(super) fn missing_key(&self) {
         self.ui(|w| {
             w.global::<Groups>()
                 .set_error("The group's key has not reached this device yet".into())

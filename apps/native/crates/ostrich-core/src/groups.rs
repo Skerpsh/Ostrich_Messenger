@@ -344,7 +344,103 @@ fn next_key(chat: &Chat, info: &GroupInfo, me: Me<'_>, members: &[FoundUser]) ->
     ))
 }
 
+/// What an invite link to a group says before joining: the group's name is
+/// encrypted, so it shows once the user is a member.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct InviteInfo {
+    /// Only once the user is a member.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    #[serde(default)]
+    pub invited_by: Option<String>,
+    #[serde(default)]
+    pub member_count: u32,
+    /// "member", "requested" or "none".
+    pub status: String,
+}
+
+/// Someone who opened the group's invite link and asks to join.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct JoinRequest {
+    #[serde(flatten)]
+    pub user: FoundUser,
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 impl Client {
+    // --- invite links: opening one asks to join, an admin lets people in ---
+
+    /// The group's invite link token, if it has one (admins).
+    pub async fn invite(&self, chat_id: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct R {
+            token: Option<String>,
+        }
+        Ok(self.get::<R>(&format!("/api/chats/{}/invite", path_escape(chat_id))).await?.token)
+    }
+
+    /// A new link (the old one stops working).
+    pub async fn make_invite(&self, chat_id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct R {
+            token: String,
+        }
+        let r: R = self
+            .request(Method::PUT, &format!("/api/chats/{}/invite", path_escape(chat_id)), None)
+            .await?;
+        Ok(r.token)
+    }
+
+    pub async fn remove_invite(&self, chat_id: &str) -> Result<()> {
+        self.request::<Value>(Method::DELETE, &format!("/api/chats/{}/invite", path_escape(chat_id)), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn invite_info(&self, token: &str) -> Result<InviteInfo> {
+        #[derive(Deserialize)]
+        struct R {
+            invite: InviteInfo,
+        }
+        Ok(self.get::<R>(&format!("/api/invites/{}", path_escape(token))).await?.invite)
+    }
+
+    pub async fn request_to_join(&self, token: &str) -> Result<()> {
+        self.request::<Value>(Method::POST, &format!("/api/invites/{}/request", path_escape(token)), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn cancel_join_request(&self, token: &str) -> Result<()> {
+        self.request::<Value>(Method::DELETE, &format!("/api/invites/{}/request", path_escape(token)), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn join_requests(&self, chat_id: &str) -> Result<Vec<JoinRequest>> {
+        #[derive(Deserialize)]
+        struct R {
+            requests: Vec<JoinRequest>,
+        }
+        Ok(self
+            .get::<R>(&format!("/api/chats/{}/requests", path_escape(chat_id)))
+            .await?
+            .requests)
+    }
+
+    pub async fn decline_join_request(&self, chat_id: &str, user_id: &str) -> Result<()> {
+        self.request::<Value>(
+            Method::DELETE,
+            &format!("/api/chats/{}/requests/{}", path_escape(chat_id), path_escape(user_id)),
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
     pub async fn find_user(&self, username: &str) -> Result<FoundUser> {
         #[derive(Deserialize)]
         struct R {
