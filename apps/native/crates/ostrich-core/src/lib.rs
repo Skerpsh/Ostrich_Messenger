@@ -38,6 +38,8 @@ pub mod rooms;
 #[cfg(feature = "sealed")]
 pub mod sealed;
 #[cfg(all(feature = "net", feature = "sealed"))]
+pub mod server_view;
+#[cfg(all(feature = "net", feature = "sealed"))]
 pub mod show;
 pub mod store;
 pub mod when;

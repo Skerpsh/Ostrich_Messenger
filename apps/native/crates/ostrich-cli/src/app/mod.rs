@@ -16,6 +16,7 @@ mod outbox;
 mod qr;
 mod qrlogin;
 mod realtime;
+mod serverview;
 mod settings;
 mod synclook;
 
@@ -138,6 +139,8 @@ pub enum Zone {
     SetSubmit,
     SetForm,
     Qr,
+    ServerView,
+    ServerViewClose,
     AuthQr,
     QrLoginBack,
     /// A chosen file's ✕.
@@ -223,6 +226,7 @@ pub struct App {
     pub prompt: Option<Prompt>,
     /// A QR code over the screen: its title and text.
     pub qr: Option<(String, String)>,
+    pub server_view: Option<serverview::ServerView>,
     pub toast: Option<(String, bool, Instant)>,
     title: String,
     /// Where things were drawn, for the mouse.
@@ -285,6 +289,7 @@ impl App {
             help: None,
             prompt: None,
             qr: None,
+            server_view: None,
             toast: None,
             title: String::new(),
             zones: Vec::new(),
@@ -562,6 +567,7 @@ impl App {
         self.menu = None;
         self.prompt = None;
         self.qr = None;
+        self.server_view = None;
         self.safety = None;
         self.reset_groups();
         self.known = KnownKeys::default();
@@ -828,11 +834,15 @@ impl App {
             && self.menu.is_none()
             && self.safety.is_none()
             && self.qr.is_none()
+            && self.server_view.is_none()
         {
             return self.open_palette();
         }
         if self.qr.is_some() {
             return self.qr_key(key);
+        }
+        if self.server_view.is_some() {
+            return self.server_view_key(key);
         }
         if self.prompt.is_some() {
             return self.prompt_key(key);
@@ -888,7 +898,7 @@ impl App {
 
     /// "?" is not text being typed.
     fn help_key_free(&self) -> bool {
-        if self.prompt.is_some() || self.menu.is_some() || self.safety.is_some() || self.qr.is_some() {
+        if self.prompt.is_some() || self.menu.is_some() || self.safety.is_some() || self.qr.is_some() || self.server_view.is_some() {
             return false;
         }
         match self.focus {
@@ -937,6 +947,9 @@ impl App {
         }
         if self.qr.is_some() {
             return self.qr_mouse(ev);
+        }
+        if self.server_view.is_some() {
+            return self.server_view_mouse(ev);
         }
         if self.menu.is_some() {
             return self.menu_mouse(ev);
