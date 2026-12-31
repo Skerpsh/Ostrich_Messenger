@@ -308,6 +308,13 @@ export global Prefs {
     callback save-alert(string, string);
     callback set-privacy(bool, bool);
     callback set-notify(bool, bool);
+    // One's profile link (scanned or opened, it starts a chat) and help.
+    in property <string> profile-link;
+    in property <image> profile-qr;
+    in-out property <bool> profile-qr-shown;
+    in-out property <string> copied;
+    callback copy-text(string, string);
+    callback contact-support();
     callback logout();
     callback logout-all();
 }
@@ -2649,6 +2656,51 @@ component SettingsDialog inherits Dialog {
                         if Avatars.notice != "": Text { text: Avatars.notice; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                     }
                 }
+                Note { text: "Friends start chats with you by your username, or by your link or its QR code."; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    LinkButton {
+                        text: Prefs.copied == "username" ? "Copied" : "Copy username";
+                        clicked => { Prefs.copy-text("username", ""); }
+                    }
+                    LinkButton {
+                        text: Prefs.copied == "link" ? "Copied" : "Copy my link";
+                        clicked => { Prefs.copy-text("link", Prefs.profile-link); }
+                    }
+                    LinkButton {
+                        text: Prefs.profile-qr-shown ? "Hide QR code" : "My QR code";
+                        clicked => { Prefs.profile-qr-shown = !Prefs.profile-qr-shown; }
+                    }
+                }
+                if Prefs.profile-qr-shown: VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 192px;
+                            height: 192px;
+                            background: white;
+                            border-radius: 8px;
+                            Image {
+                                source: Prefs.profile-qr;
+                                width: 180px;
+                                height: 180px;
+                                image-rendering: pixelated;
+                                accessible-role: image;
+                                accessible-label: "QR code of your profile link";
+                            }
+                        }
+                    }
+                    Text {
+                        text: Prefs.profile-link;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        wrap: char-wrap;
+                    }
+                }
                 HorizontalLayout {
                     spacing: 16px;
                     alignment: start;
@@ -2724,6 +2776,21 @@ component SettingsDialog inherits Dialog {
                             clicked => { if (!AccountForms.busy) { AccountForms.delete-account(delete-password.text, delete-id.text); } }
                         }
                         Text { text: parent.label; color: white; font-weight: 600; }
+                    }
+                }
+
+                SectionTitle { text: "Help"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    LinkButton {
+                        text: "Contact support";
+                        clicked => { Prefs.contact-support(); }
+                    }
+                    Text {
+                        text: "support@ostrich-messenger.com";
+                        color: Theme.muted;
+                        vertical-alignment: center;
                     }
                 }
 

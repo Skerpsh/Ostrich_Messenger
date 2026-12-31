@@ -12,6 +12,8 @@ use super::{Controller, error_text, now_ms};
 /// The apps' names: "off" turns them off.
 pub(super) const NOTIFY_KEY: &str = "ostrich-notifications";
 pub(super) const PREVIEWS_KEY: &str = "ostrich-notification-previews";
+/// Ostrich's support address, opened in the mail app from Settings.
+const SUPPORT_EMAIL: &str = "support@ostrich-messenger.com";
 use crate::view;
 use crate::{AppWindow, ChatChoice, Groups, Prefs};
 
@@ -48,6 +50,20 @@ impl Controller {
         let c = self.clone();
         p.on_set_privacy(move |presence, receipts| c.set_privacy(presence, receipts));
         let c = self.clone();
+        p.on_copy_text(move |what, text| {
+            let Some(w) = c.window.upgrade() else { return };
+            let text = if what == "username" {
+                w.get_username().to_string()
+            } else {
+                text.to_string()
+            };
+            c.copy(text);
+            w.global::<Prefs>().set_copied(what);
+        });
+        p.on_contact_support(|| {
+            let _ = open::that_detached(format!("mailto:{SUPPORT_EMAIL}"));
+        });
+        let c = self.clone();
         p.on_set_notify(move |on, previews| {
             let _ = c.store.write(NOTIFY_KEY, if on { b"on" } else { b"off" });
             let _ = c.store.write(PREVIEWS_KEY, if previews { b"on" } else { b"off" });
@@ -79,8 +95,25 @@ impl Controller {
         });
     }
 
+    /// One's profile link and its QR code.
+    fn render_profile_link(&self) {
+        let server = self.server.clone();
+        self.ui(move |w| {
+            let link = super::invites::profile_link(&server, &w.get_username());
+            let p = w.global::<Prefs>();
+            p.set_copied("".into());
+            if p.get_profile_link() != link.as_str() {
+                if let Some(qr) = super::devices::qr_image(&link) {
+                    p.set_profile_qr(slint::Image::from_rgba8(qr));
+                }
+                p.set_profile_link(link.into());
+            }
+        });
+    }
+
     pub(super) fn render_settings(&self) {
         self.render_notify();
+        self.render_profile_link();
         let (lock_on, wipe_on, wipe_after, background, duress_on) = {
             let lock = self.lock();
             match lock.config() {
