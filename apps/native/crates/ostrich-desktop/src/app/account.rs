@@ -11,11 +11,11 @@ use slint::ComponentHandle as _;
 use super::{Controller, error_text, now_ms};
 use crate::{AccountForms, AppWindow};
 
-const MIN_PASSWORD: usize = 8;
-const MAX_PASSWORD: usize = 128;
-const USERNAME_RULES: &str = "Username: 3–32 characters, letters, digits, _ . - only";
+pub(super) const MIN_PASSWORD: usize = 8;
+pub(super) const MAX_PASSWORD: usize = 128;
+pub(super) const USERNAME_RULES: &str = "Username: 3–32 characters, letters, digits, _ . - only";
 
-fn username_valid(name: &str) -> bool {
+pub(super) fn username_valid(name: &str) -> bool {
     (3..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 

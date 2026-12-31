@@ -58,7 +58,17 @@ impl Controller {
                 text.to_string()
             };
             c.copy(text);
-            w.global::<Prefs>().set_copied(what);
+            w.global::<Prefs>().set_copied(what.clone());
+            // "Copied" for a moment.
+            let c = c.clone();
+            c.rt.clone().spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                c.ui(move |w| {
+                    if w.global::<Prefs>().get_copied() == what {
+                        w.global::<Prefs>().set_copied("".into());
+                    }
+                });
+            });
         });
         p.on_contact_support(|| {
             let _ = open::that_detached(format!("mailto:{SUPPORT_EMAIL}"));
@@ -96,12 +106,11 @@ impl Controller {
     }
 
     /// One's profile link and its QR code.
-    fn render_profile_link(&self) {
+    pub(super) fn render_profile_link(&self) {
         let server = self.server.clone();
         self.ui(move |w| {
             let link = super::invites::profile_link(&server, &w.get_username());
             let p = w.global::<Prefs>();
-            p.set_copied("".into());
             if p.get_profile_link() != link.as_str() {
                 if let Some(qr) = super::devices::qr_image(&link) {
                     p.set_profile_qr(slint::Image::from_rgba8(qr));
@@ -114,6 +123,7 @@ impl Controller {
     pub(super) fn render_settings(&self) {
         self.render_notify();
         self.render_profile_link();
+        self.ui(|w| w.global::<Prefs>().set_copied("".into()));
         let (lock_on, wipe_on, wipe_after, background, duress_on) = {
             let lock = self.lock();
             match lock.config() {

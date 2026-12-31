@@ -184,7 +184,8 @@ it until it can use it too).
 | Desktop app: keyboard shortcuts | the web app's: Ctrl K (search), Alt Up / Alt Down (previous / next chat), Up in an empty message (edit the last own message when it is plain text), Enter / Shift Enter, Esc (closes one thing at a time: a window, the edit, the reply, the search, then the chat); listed in Settings. Checked by hand |
 | Desktop app: profile link and help | Settings → Account copies one's username or profile link and shows its QR code (opened or scanned, it starts a chat); Help opens the mail app to support@ostrich-messenger.com. Checked by hand |
 | Desktop app: what the server sees | for the open chat (a button in its header) and for a message (its menu): the rows the server keeps, fetched from it when opened, next to what stays inside the encryption, also as the JSON the server sent; the same rows and notes as the apps. Checked by hand on a group, Saved messages and a message with a reply and a reaction |
-| Desktop app: still missing against the current app | scanning a login code with the camera; the welcome screen of a new account; text size, list density and pure black; syncing the look with one's other devices |
+| Desktop app: first screens | a new account sees the apps' welcome (find a friend, share one's profile with its QR code, Saved messages, create a group); with chats and none open, how friends find this account; creating an account asks for the password twice and says the apps' rules before asking the server. Checked by hand with a new account |
+| Desktop app: still missing against the current app | scanning a login code with the camera; text size, list density and pure black; syncing the look with one's other devices |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

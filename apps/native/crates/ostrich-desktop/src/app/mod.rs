@@ -424,6 +424,24 @@ impl Controller {
     fn register(&self) {
         let Some(w) = self.window.upgrade() else { return };
         let (username, password) = (w.get_login_username().to_string(), w.get_login_password().to_string());
+        // The apps' rules, said before asking the server.
+        let username = username.trim().trim_start_matches('@').to_owned();
+        let problem = if username.is_empty() || password.is_empty() {
+            Some("Username and password are required".to_owned())
+        } else if !account::username_valid(&username) {
+            Some(account::USERNAME_RULES.to_owned())
+        } else if password.chars().count() < account::MIN_PASSWORD {
+            Some(format!("Password must be at least {} characters", account::MIN_PASSWORD))
+        } else if password.chars().count() > account::MAX_PASSWORD {
+            Some(format!("Password must be at most {} characters", account::MAX_PASSWORD))
+        } else if password != w.get_login_confirm().as_str() {
+            Some("Passwords do not match".to_owned())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return w.set_error(problem.into());
+        }
         w.set_busy(true);
         w.set_error("".into());
         let c = self.clone();
@@ -432,7 +450,7 @@ impl Controller {
                 Ok(a) => a,
                 Err(e) => return c.fail_login(error_text(&e)),
             };
-            match anon.register(username.trim(), &password).await {
+            match anon.register(&username, &password).await {
                 Ok(session) => c.accept_session(anon, session),
                 Err(e) => c.fail_login(error_text(&e)),
             }
@@ -472,6 +490,7 @@ impl Controller {
         self.ui(move |w| {
             w.set_busy(false);
             w.set_login_password("".into());
+            w.set_login_confirm("".into());
             w.set_login_ostrich_id("".into());
             w.set_username(username.into());
             match new_id {
@@ -680,6 +699,7 @@ impl Controller {
         }
         self.ui(|w| {
             w.set_chats(ModelRc::default());
+            w.set_chats_loaded(false);
             w.set_messages(ModelRc::default());
             w.set_selected_chat("".into());
             w.set_registering(false);
@@ -816,9 +836,11 @@ impl Controller {
         if let Some(tray) = &self.tray {
             let _ = tray.upgrade_in_event_loop(move |t| t.set_unread(total as i32));
         }
+        self.render_profile_link();
         let c = self.clone();
         self.ui(move |w| {
             w.set_chats(ModelRc::new(VecModel::from(items)));
+            w.set_chats_loaded(true);
             w.set_can_open_saved(can_open_saved);
             w.set_unread_total(total as i32);
             w.set_status("".into());

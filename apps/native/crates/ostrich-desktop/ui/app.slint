@@ -675,6 +675,7 @@ component LoginScreen inherits Rectangle {
     in-out property <bool> registering;
     in-out property <string> username;
     in-out property <string> password;
+    in-out property <string> confirm;
     in-out property <string> ostrich-id;
     callback login();
     callback register();
@@ -713,6 +714,12 @@ component LoginScreen inherits Rectangle {
                         input-type: InputType.password;
                         text <=> root.password;
                         accepted => { if (registering) { root.register(); } }
+                    }
+                    if registering: Field {
+                        label: "Repeat the password";
+                        input-type: InputType.password;
+                        text <=> root.confirm;
+                        accepted => { root.register(); }
                     }
                     if !registering: Field {
                         label: "OstrichID";
@@ -2935,6 +2942,179 @@ component ServerViewDialog inherits Dialog {
     }
 }
 
+// A new account's first screen instead of an empty list: how to find
+// someone, how to be found, and what else there is to start with.
+component WelcomeStep inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> text;
+    callback clicked();
+    height: 64px;
+    border-radius: 12px;
+    background: touch.has-hover ? Theme.hover : Theme.panel;
+    accessible-role: button;
+    accessible-label: root.title + ". " + root.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.accent-soft;
+            Text { text: root.icon; font-size: 18px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Theme.text; font-weight: 600; }
+            Text { text: root.text; color: Theme.muted; font-size: 12px; overflow: elide; }
+        }
+    }
+}
+
+component Welcome inherits Rectangle {
+    in property <string> username;
+    callback find-friend();
+    callback open-saved();
+    property <bool> qr;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: min(420px, root.width - 48px);
+                spacing: 10px;
+                Text {
+                    text: "Welcome, @" + root.username + "!";
+                    color: Theme.text;
+                    font-size: 22px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Everything you send is end-to-end encrypted. Here is how to start:";
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                WelcomeStep {
+                    icon: "🔍";
+                    title: "Find a friend";
+                    text: "Type their exact @username in the search";
+                    clicked => { root.find-friend(); }
+                }
+                WelcomeStep {
+                    icon: "🔗";
+                    title: "Share your profile";
+                    text: "A friend scans the code or opens the link to message you";
+                    clicked => { root.qr = !root.qr; }
+                }
+                if root.qr: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 192px;
+                            height: 192px;
+                            background: white;
+                            border-radius: 8px;
+                            Image {
+                                source: Prefs.profile-qr;
+                                width: 180px;
+                                height: 180px;
+                                image-rendering: pixelated;
+                                accessible-role: image;
+                                accessible-label: "QR code of your profile link";
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: Prefs.copied == "link" ? "Link copied" : "Copy the link";
+                            clicked => { Prefs.copy-text("link", Prefs.profile-link); }
+                        }
+                    }
+                }
+                WelcomeStep {
+                    icon: "🔖";
+                    title: "Saved messages";
+                    text: "Notes, links and files for yourself, on all your devices";
+                    clicked => { root.open-saved(); }
+                }
+                WelcomeStep {
+                    icon: "👥";
+                    title: "Create a group";
+                    text: "Up to 50 people, invite them with a link";
+                    clicked => { Groups.overlay = "new-group"; }
+                }
+            }
+        }
+    }
+}
+
+// No chat open: how friends find this account.
+component NoChatOpen inherits Rectangle {
+    in property <string> username;
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/giuseppe.png");
+                width: 96px;
+                height: 96px;
+                accessible-role: image;
+                accessible-label: "Ostrich";
+            }
+        }
+        Text {
+            text: "Select a chat to start messaging";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Friends can find you by your username:";
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                height: 32px;
+                border-radius: 16px;
+                background: chip.has-hover ? Theme.accent-soft.brighter(20%) : Theme.accent-soft;
+                accessible-role: button;
+                accessible-label: "Copy your username";
+                accessible-action-default => { Prefs.copy-text("username", ""); }
+                chip := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Prefs.copy-text("username", ""); }
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    Text {
+                        text: Prefs.copied == "username" ? "Copied!" : "@" + root.username;
+                        color: Theme.accent;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
 component ChatScreen inherits Rectangle {
     in property <[ChatItem]> chats;
     in property <[MessageItem]> messages;
@@ -2948,6 +3128,8 @@ component ChatScreen inherits Rectangle {
     in-out property <string> draft;
     in-out property <string> search;
     in property <bool> can-open-saved: true;
+    // The chats have come (else the welcome would flash by).
+    in property <bool> chats-loaded;
     callback open-saved();
     callback open-chat(string);
     callback send();
@@ -3184,9 +3366,13 @@ component ChatScreen inherits Rectangle {
             // The open chat.
             Rectangle {
             horizontal-stretch: 1;
-            if root.selected-chat == "": Text {
-                text: "Choose a chat";
-                color: Theme.muted;
+            if root.selected-chat == "" && root.chats-loaded && root.chats.length == 0 && root.search == "": Welcome {
+                username: root.username;
+                find-friend => { search-field.focus(); }
+                open-saved => { root.open-saved(); }
+            }
+            if root.selected-chat == "" && (!root.chats-loaded || root.chats.length > 0 || root.search != ""): NoChatOpen {
+                username: root.username;
             }
             VerticalLayout {
                 visible: root.selected-chat != "";
@@ -4064,6 +4250,7 @@ export component AppWindow inherits Window {
     in-out property <bool> registering;
     in-out property <string> login-username;
     in-out property <string> login-password;
+    in-out property <string> login-confirm;
     in-out property <string> login-ostrich-id;
     in-out property <string> pin;
     in-out property <string> draft;
@@ -4075,6 +4262,7 @@ export component AppWindow inherits Window {
     callback copy-id();
     callback unlock();
     in property <bool> can-open-saved: true;
+    in property <bool> chats-loaded;
     callback open-saved();
     callback open-chat(string);
     callback send();
@@ -4108,6 +4296,7 @@ export component AppWindow inherits Window {
         registering <=> root.registering;
         username <=> root.login-username;
         password <=> root.login-password;
+        confirm <=> root.login-confirm;
         ostrich-id <=> root.login-ostrich-id;
         login => { root.login(); }
         register => { root.register(); }
@@ -4151,6 +4340,7 @@ export component AppWindow inherits Window {
         send => { root.send(); }
         new-chat(name) => { root.new-chat(name); }
         can-open-saved: root.can-open-saved;
+        chats-loaded: root.chats-loaded;
         open-saved => { root.open-saved(); }
         search-edited(text) => { root.search-edited(text); }
         load-older => { root.load-older(); }
