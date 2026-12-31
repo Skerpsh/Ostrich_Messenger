@@ -8,11 +8,18 @@ export { Palette }
 // The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
 export global Theme {
     in-out property <bool> dark: true;
-    out property <color> bg: dark ? #0f0f10 : #f4f4f5;
-    out property <color> surface: dark ? #151517 : #ffffff;
-    out property <color> panel: dark ? #1c1c1f : #ffffff;
-    out property <color> panel-alt: dark ? #26262a : #ececee;
-    out property <color> hover: dark ? #202024 : #f0f0f2;
+    // Dark with a pure black page (OLED screens).
+    in-out property <bool> pure-black;
+    property <bool> black: dark && pure-black;
+    // Messages' and the chats list's text, and the chats list's rows:
+    // "comfortable", "compact" or "minimal" (no previews).
+    in-out property <float> text-scale: 1;
+    in-out property <string> density: "comfortable";
+    out property <color> bg: black ? #000000 : dark ? #0f0f10 : #f4f4f5;
+    out property <color> surface: black ? #000000 : dark ? #151517 : #ffffff;
+    out property <color> panel: black ? #141416 : dark ? #1c1c1f : #ffffff;
+    out property <color> panel-alt: black ? #1e1e21 : dark ? #26262a : #ececee;
+    out property <color> hover: black ? #141416 : dark ? #202024 : #f0f0f2;
     out property <color> text: dark ? #f5f5f5 : #111113;
     out property <color> text-soft: dark ? #cfcfd4 : #3a3a3f;
     out property <color> muted: dark ? #8e8e93 : #6e6e73;
@@ -308,6 +315,8 @@ export global Prefs {
     callback save-alert(string, string);
     callback set-privacy(bool, bool);
     callback set-notify(bool, bool);
+    // Settings → Appearance: "s", "m", "l" or "xl"; the chats list; pure black.
+    callback set-look-prefs(string, string, bool);
     // One's profile link (scanned or opened, it starts a chat) and help.
     in property <string> profile-link;
     in property <image> profile-qr;
@@ -1036,11 +1045,68 @@ component LockScreen inherits Rectangle {
     }
 }
 
+// A chat's badges: a mention, people asking to join, unread messages.
+component ChatBadges inherits HorizontalLayout {
+    in property <ChatItem> chat;
+    spacing: 6px;
+    if chat.mentioned: Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        accessible-role: text;
+        accessible-label: "You were mentioned";
+        Text {
+            text: "@";
+            color: Theme.on-accent;
+            font-size: 12px;
+            font-weight: 700;
+        }
+    }
+    if chat.join-requests > 0: Rectangle {
+        min-width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.accent;
+        accessible-role: text;
+        accessible-label: chat.join-requests + " asking to join";
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            Text {
+                text: chat.join-requests;
+                color: Theme.accent;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if chat.unread > 0: Rectangle {
+        min-width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            Text {
+                text: chat.unread;
+                color: Theme.on-accent;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 component ChatRow inherits Rectangle {
     in property <ChatItem> chat;
     in property <bool> selected;
     callback clicked();
-    height: 64px;
+    // Settings → Appearance → Chats list.
+    property <length> avatar: Theme.density == "comfortable" ? 40px : Theme.density == "compact" ? 34px : 28px;
+    height: Theme.density == "comfortable" ? 64px : Theme.density == "compact" ? 52px : 44px;
     background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
     accessible-role: list-item;
     accessible-label: chat.title + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + (chat.draft ? "Draft: " : "") + chat.preview;
@@ -1053,10 +1119,10 @@ component ChatRow inherits Rectangle {
         padding-right: 14px;
         spacing: 10px;
         Rectangle {
-            width: 40px;
-            height: 40px;
+            width: root.avatar;
+            height: root.avatar;
             y: (parent.height - self.height) / 2;
-            border-radius: 20px;
+            border-radius: root.avatar / 2;
             background: Theme.panel-alt;
             Text {
                 text: chat.group ? "#" : chat.title.character-count > 0 ? "@" : "?";
@@ -1064,13 +1130,13 @@ component ChatRow inherits Rectangle {
                 font-size: 16px;
             }
             if chat.avatar-id != "": Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
+                width: root.avatar;
+                height: root.avatar;
+                border-radius: root.avatar / 2;
                 clip: true;
                 Image {
-                    width: 40px;
-                    height: 40px;
+                    width: root.avatar;
+                    height: root.avatar;
                     source: Avatars.image-of(chat.avatar-id, Avatars.generation);
                     image-fit: cover;
                 }
@@ -1090,80 +1156,37 @@ component ChatRow inherits Rectangle {
             alignment: center;
             spacing: 2px;
             HorizontalLayout {
+                spacing: 6px;
                 Text {
                     text: chat.title;
                     color: Theme.text;
+                    font-size: 14px * Theme.text-scale;
                     font-weight: 600;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if Theme.density == "minimal": ChatBadges { chat: root.chat; }
                 Text {
                     text: chat.time;
                     color: Theme.muted;
                     font-size: 12px;
                 }
             }
-            HorizontalLayout {
+            if Theme.density != "minimal": HorizontalLayout {
                 spacing: 6px;
                 if chat.draft: Text {
                     text: "Draft:";
                     color: Theme.danger;
+                    font-size: 14px * Theme.text-scale;
                 }
                 Text {
                     text: chat.preview;
                     color: Theme.muted;
+                    font-size: (Theme.density == "compact" ? 13px : 14px) * Theme.text-scale;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
-                if chat.mentioned: Rectangle {
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: Theme.accent;
-                    accessible-role: text;
-                    accessible-label: "You were mentioned";
-                    Text {
-                        text: "@";
-                        color: Theme.on-accent;
-                        font-size: 12px;
-                        font-weight: 700;
-                    }
-                }
-                if chat.join-requests > 0: Rectangle {
-                    min-width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    border-width: 1px;
-                    border-color: Theme.accent;
-                    accessible-role: text;
-                    accessible-label: chat.join-requests + " asking to join";
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        Text {
-                            text: chat.join-requests;
-                            color: Theme.accent;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-                if chat.unread > 0: Rectangle {
-                    min-width: 20px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: Theme.accent;
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        Text {
-                            text: chat.unread;
-                            color: Theme.on-accent;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
+                if Theme.density != "minimal": ChatBadges { chat: root.chat; }
             }
         }
     }
@@ -1442,7 +1465,7 @@ component Bubble inherits HorizontalLayout {
                     text: message.text;
                     color: message.system ? Theme.muted : Theme.text;
                     wrap: word-wrap;
-                    font-size: message.system ? 12px : 14px;
+                    font-size: message.system ? 12px : 14px * Theme.text-scale;
                     horizontal-alignment: message.system ? center : left;
                 }
                 if message.look: HorizontalLayout {
@@ -2266,6 +2289,40 @@ component SettingsDialog inherits Dialog {
                 Note { text: "For every chat on this device; a chat's own look, in its menu, comes first."; }
                 LookPreview { }
                 LookPicker { }
+                Text { text: "Text size"; color: Theme.text; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for size in [
+                        { value: "s", label: "Small", scale: 0.9 },
+                        { value: "m", label: "Default", scale: 1.0 },
+                        { value: "l", label: "Large", scale: 1.15 },
+                        { value: "xl", label: "Largest", scale: 1.3 },
+                    ]: Chip {
+                        text: size.label;
+                        selected: Theme.text-scale == size.scale;
+                        clicked => { Prefs.set-look-prefs(size.value, Theme.density, Theme.pure-black); }
+                    }
+                }
+                Text { text: "Chats list"; color: Theme.text; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for d in [
+                        { value: "comfortable", label: "Comfortable" },
+                        { value: "compact", label: "Compact" },
+                        { value: "minimal", label: "Minimal" },
+                    ]: Chip {
+                        text: d.label;
+                        selected: Theme.density == d.value;
+                        clicked => { Prefs.set-look-prefs("", d.value, Theme.pure-black); }
+                    }
+                }
+                if Theme.dark: Switch {
+                    text: "Pure black";
+                    checked: Theme.pure-black;
+                    toggled => { Prefs.set-look-prefs("", Theme.density, self.checked); }
+                }
 
                 SectionTitle { text: "Notifications"; }
                 Switch {

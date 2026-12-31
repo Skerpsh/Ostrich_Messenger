@@ -185,7 +185,8 @@ it until it can use it too).
 | Desktop app: profile link and help | Settings → Account copies one's username or profile link and shows its QR code (opened or scanned, it starts a chat); Help opens the mail app to support@ostrich-messenger.com. Checked by hand |
 | Desktop app: what the server sees | for the open chat (a button in its header) and for a message (its menu): the rows the server keeps, fetched from it when opened, next to what stays inside the encryption, also as the JSON the server sent; the same rows and notes as the apps. Checked by hand on a group, Saved messages and a message with a reply and a reaction |
 | Desktop app: first screens | a new account sees the apps' welcome (find a friend, share one's profile with its QR code, Saved messages, create a group); with chats and none open, how friends find this account; creating an account asks for the password twice and says the apps' rules before asking the server. Checked by hand with a new account |
-| Desktop app: still missing against the current app | scanning a login code with the camera; text size, list density and pure black; syncing the look with one's other devices |
+| Desktop app: text size, chats list, pure black | Settings → Appearance: the apps' four text sizes (messages and the chats list), the chats list comfortable, compact or minimal (no previews), and pure black in the dark theme; kept under the apps' name, so the Electron app's choice comes over (the theme and these now show at once after moving in, not after a restart). Checked by hand |
+| Desktop app: still missing against the current app | scanning a login code with the camera; syncing the look with one's other devices |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

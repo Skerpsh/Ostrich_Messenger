@@ -16,6 +16,7 @@ mod looks;
 mod movein;
 mod outbox;
 mod picker;
+mod prefs;
 mod recovery;
 mod rooms;
 mod search;
@@ -316,6 +317,7 @@ impl Controller {
         self.wire_settings(w);
         self.wire_account(w);
         self.wire_invites(w);
+        self.wire_prefs(w);
         self.wire_server_view(w);
         self.wire_files(w);
         self.wire_voice(w);
