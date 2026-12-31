@@ -64,17 +64,13 @@ pub fn decrypt(me: &Me, chat: &Chat, message_id: &str, sender_id: &str, content:
 }
 
 fn local_time(rfc3339: &str) -> Option<OffsetDateTime> {
-    let t = OffsetDateTime::parse(rfc3339, &Rfc3339).ok()?;
-    Some(match time::UtcOffset::current_local_offset() {
-        Ok(offset) => t.to_offset(offset),
-        Err(_) => t,
-    })
+    crate::when::parse_local(rfc3339)
 }
 
 /// "14:05" today, "23.10" before.
 pub fn short_time(rfc3339: &str) -> String {
     let Some(t) = local_time(rfc3339) else { return String::new() };
-    let today = OffsetDateTime::now_utc().to_offset(t.offset()).date();
+    let today = crate::when::now_local().date();
     if t.date() == today {
         format!("{:02}:{:02}", t.hour(), t.minute())
     } else {

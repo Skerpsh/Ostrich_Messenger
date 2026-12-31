@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use ostrich_core::payload::{self, Payload, SealedLetter};
 use ostrich_core::sealed;
 use slint::ComponentHandle;
-use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
+use time::{OffsetDateTime, PrimitiveDateTime};
 
 use super::Controller;
 use crate::{Talk, view};
@@ -33,13 +33,11 @@ fn key(user: &str) -> String {
 fn parse_local(text: &str) -> Option<SystemTime> {
     let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]");
     let local = PrimitiveDateTime::parse(text.trim(), &format).ok()?;
-    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
-    Some(local.assume_offset(offset).into())
+    Some(ostrich_core::when::assume_local(local)?.into())
 }
 
 fn format_local(t: SystemTime) -> String {
-    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
-    let t = OffsetDateTime::from(t).to_offset(offset);
+    let t = ostrich_core::when::local(OffsetDateTime::from(t));
     format!(
         "{}-{:02}-{:02} {:02}:{:02}",
         t.year(),

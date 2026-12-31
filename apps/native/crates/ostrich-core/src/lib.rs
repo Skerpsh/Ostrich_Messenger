@@ -37,6 +37,7 @@ pub mod sealed;
 #[cfg(all(feature = "net", feature = "sealed"))]
 pub mod show;
 pub mod store;
+pub mod when;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
