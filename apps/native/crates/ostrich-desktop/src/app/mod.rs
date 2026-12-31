@@ -727,6 +727,41 @@ impl Controller {
         }
     }
 
+    /// What a system notification of a new message says, if one is shown.
+    fn notice(&self, chat_id: &str, message: &api::Message, previews: bool) -> Option<(String, String)> {
+        let s = self.state.lock().unwrap();
+        let chat = s.chats.iter().find(|c| c.id == chat_id);
+        // As the apps have it: muted chats stay quiet unless the
+        // message mentions this account; rooms speak only then;
+        // group events never.
+        chat.zip(s.me()).and_then(|(c, me)| {
+            let mentioned = message.mentions.iter().any(|id| id == c.own_id(me.id));
+            let speaks = if c.kind == "room" { mentioned } else { !c.muted || mentioned };
+            if !speaks || message.kind == "system" {
+                return None;
+            }
+            let body = if previews {
+                let last = api::LastMessage {
+                    id: message.id.clone(),
+                    sender_id: message.sender_id.clone(),
+                    sender_username: message.sender_username.clone(),
+                    kind: message.kind.clone(),
+                    content: message.content.clone(),
+                    created_at: message.created_at.clone(),
+                };
+                let text = view::summary(&me, c, &last);
+                match c.kind.as_str() {
+                    "group" => format!("@{}: {text}", message.sender_username),
+                    "room" => format!("{}: {text}", message.sender_username),
+                    _ => text,
+                }
+            } else {
+                "New message".to_owned()
+            };
+            Some((view::chat_title(&me, c), body))
+        })
+    }
+
     fn render_chats(&self) {
         let filter = self.shown_filter();
         let query = self.query();
@@ -1627,20 +1662,15 @@ impl Controller {
                 if ended {
                     self.render_header();
                 }
-                let (open, own, known, muted, title) = {
+                let (notify_on, previews) = self.notify_settings();
+                let (open, own, known) = {
                     let s = self.state.lock().unwrap();
                     let chat = s.chats.iter().find(|c| c.id == chat_id);
                     let own = s
                         .account
                         .as_ref()
                         .is_some_and(|a| chat.map_or(a.user_id.as_str(), |c| c.own_id(&a.user_id)) == message.sender_id);
-                    (
-                        s.open.as_deref() == Some(&chat_id),
-                        own,
-                        chat.is_some(),
-                        chat.is_some_and(|c| c.muted),
-                        chat.zip(s.me()).map(|(c, me)| view::chat_title(&me, c)),
-                    )
+                    (s.open.as_deref() == Some(&chat_id), own, chat.is_some())
                 };
                 if !known {
                     self.reload_chats().await;
@@ -1652,8 +1682,8 @@ impl Controller {
                     }
                     // Opened with the duress PIN, hidden chats stay silent.
                     let hidden = self.shown_filter().is_some_and(|d| !d.shows(&chat_id));
-                    if !muted && !hidden {
-                        notify(&title.unwrap_or_else(|| "Ostrich".into()));
+                    if let (true, false, Some((title, body))) = (notify_on, hidden, self.notice(&chat_id, &message, previews)) {
+                        notify(title, body);
                     }
                 }
                 if !open {
@@ -1785,15 +1815,14 @@ fn notify_call(from: &str, video: bool) {
     });
 }
 
-/// A system notification that says who wrote, never what: the text stays in
-/// the app (like the apps' default of no previews).
-fn notify(from: &str) {
-    let from = from.to_owned();
+/// A system notification of a new message: the chat, and its text or only
+/// "New message" (Settings → Notifications).
+fn notify(title: String, body: String) {
     std::thread::spawn(move || {
         let _ = notify_rust::Notification::new()
             .appname("Ostrich")
-            .summary(&from)
-            .body("New message")
+            .summary(&title)
+            .body(&body)
             .show();
     });
 }

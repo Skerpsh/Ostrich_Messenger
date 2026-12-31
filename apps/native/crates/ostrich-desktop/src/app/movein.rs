@@ -22,7 +22,12 @@ const MOVED_KEY: &str = "moved-from-electron";
 pub(super) const PENDING_ID: &str = "pending-id";
 
 /// Device settings kept under the same names.
-const SETTINGS: [&str; 2] = [THEME_KEY, super::looks::ACCENT_KEY];
+const SETTINGS: [&str; 4] = [
+    THEME_KEY,
+    super::looks::ACCENT_KEY,
+    super::settings::NOTIFY_KEY,
+    super::settings::PREVIEWS_KEY,
+];
 
 #[derive(serde::Deserialize)]
 struct OldUser {
