@@ -218,9 +218,7 @@ pub fn payload_of(me: &Me, chat: &Chat, m: &Message) -> Option<Payload> {
     }
 }
 
-pub fn is_image(mime: &str) -> bool {
-    matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/webp")
-}
+pub use crate::files::is_image;
 
 pub fn is_voice(a: &Attachment) -> bool {
     a.mime.starts_with("audio/") && a.duration.is_some()

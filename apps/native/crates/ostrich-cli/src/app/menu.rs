@@ -176,6 +176,13 @@ impl App {
                 });
             }));
         }
+        if !shown.attachments.is_empty() {
+            let (chat, msg) = (chat.clone(), msg.clone());
+            items.push(Item::new(Self::save_files_label(shown.attachments.len()), move |app| {
+                app.reset_selection();
+                app.save_files(&chat, &msg);
+            }));
+        }
         items.push(copy);
         if !shown.system && shown.warning != "Not end-to-end encrypted" && shown.text != crypto::UNREADABLE {
             let (chat, msg) = (chat.clone(), msg.clone());
@@ -341,6 +348,12 @@ impl App {
                 add("This message", self.message_menu(&chat, &m).items);
             }
             add("This chat", self.chat_items(&chat, true));
+            if !chat.blocked {
+                add(
+                    "This chat",
+                    vec![Item::new("Attach a file", |app| app.start_attaching()).key("Ctrl+A")],
+                );
+            }
         } else if let Some(super::list::ListRow::Chat(i)) = self.list_rows().get(self.list.cursor) {
             let chat = self.chats[*i].clone();
             add("This chat", self.chat_items(&chat, false));

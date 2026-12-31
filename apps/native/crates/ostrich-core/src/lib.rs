@@ -15,6 +15,8 @@ pub mod crypto;
 pub mod disappear;
 #[cfg(feature = "net")]
 pub mod fake;
+/// Files on this computer: types, safe names, saving.
+pub mod files;
 pub mod group;
 #[cfg(feature = "net")]
 pub mod groups;
