@@ -357,9 +357,18 @@ impl App {
             }
             add("This chat", self.chat_items(&chat, true));
             if !chat.blocked {
+                let sealing = if c.seal.is_some() {
+                    Item::new("Don't seal the next message", |app| {
+                        if let Some(c) = &mut app.chat {
+                            c.seal = None;
+                        }
+                    })
+                } else {
+                    Item::new("Seal the next message…", |app| app.ask_sealing())
+                };
                 add(
                     "This chat",
-                    vec![Item::new("Attach a file", |app| app.start_attaching()).key("Ctrl+A")],
+                    vec![Item::new("Attach a file", |app| app.start_attaching()).key("Ctrl+A"), sealing],
                 );
             }
         } else if let Some(super::list::ListRow::Chat(i)) = self.list_rows().get(self.list.cursor) {
