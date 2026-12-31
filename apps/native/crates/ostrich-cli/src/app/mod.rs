@@ -6,6 +6,7 @@
 
 mod auth;
 mod chat;
+mod disappear;
 mod files;
 mod frame;
 mod groups;
@@ -188,6 +189,10 @@ pub struct App {
 
     pub conn: Conn,
     conn_gen: u64,
+    /// When the server was last told the user is here.
+    alive_at: Option<Instant>,
+    /// "If I disappear" went off: said once.
+    disappear_shown: bool,
     ws: Option<UnboundedSender<realtime::Command>>,
     /// Online and last seen, by user.
     pub presence: HashMap<String, (bool, Option<String>)>,
@@ -263,6 +268,8 @@ impl App {
             remember_later: false,
             conn: Conn::Offline,
             conn_gen: 0,
+            alive_at: None,
+            disappear_shown: false,
             ws: None,
             presence: HashMap::new(),
             typing_until: HashMap::new(),
@@ -485,6 +492,9 @@ impl App {
         self.connect();
         self.ensure_signing_key();
         self.load_synced_look();
+        self.alive_at = None;
+        self.disappear_shown = false;
+        self.still_here();
     }
 
     fn reset_groups(&mut self) {
@@ -789,6 +799,7 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        self.still_here();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
             // Quitting loses a new OstrichID for good: ask once more.
@@ -928,6 +939,9 @@ impl App {
     }
 
     fn mouse(&mut self, ev: MouseEvent) {
+        if !matches!(ev.kind, crossterm::event::MouseEventKind::Moved) {
+            self.still_here();
+        }
         match self.stage {
             Stage::Auth => return self.auth_mouse(ev),
             Stage::OstrichId => return self.ostrich_id_mouse(ev),
