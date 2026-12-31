@@ -292,6 +292,9 @@ export global Prefs {
     in property <bool> alert-on;
     in property <bool> show-presence;
     in property <bool> read-receipts;
+    // System notifications of new messages, and whether they show the text.
+    in property <bool> notify-on: true;
+    in property <bool> notify-previews: true;
     in property <string> error;
     in property <string> notice;
     // A change asked for with PINs: "" or on, change, off, wipe-on,
@@ -304,6 +307,7 @@ export global Prefs {
     callback toggle-safe(string);
     callback save-alert(string, string);
     callback set-privacy(bool, bool);
+    callback set-notify(bool, bool);
     callback logout();
     callback logout-all();
 }
@@ -2216,6 +2220,23 @@ component SettingsDialog inherits Dialog {
                 Note { text: "For every chat on this device; a chat's own look, in its menu, comes first."; }
                 LookPreview { }
                 LookPicker { }
+
+                SectionTitle { text: "Notifications"; }
+                Switch {
+                    text: "Notifications";
+                    checked: Prefs.notify-on;
+                    toggled => { Prefs.set-notify(self.checked, Prefs.notify-previews); }
+                }
+                if Prefs.notify-on: Switch {
+                    text: "Show message text";
+                    checked: Prefs.notify-previews;
+                    toggled => { Prefs.set-notify(Prefs.notify-on, self.checked); }
+                }
+                Note {
+                    text: Prefs.notify-on && !Prefs.notify-previews
+                        ? "Notifications only say “New message”, so the text does not appear on a locked or shared screen. Muted chats stay quiet."
+                        : "Muted chats stay quiet; a mention comes through anyway.";
+                }
 
                 if !Prefs.duress: SectionTitle { text: "Privacy"; }
                 if !Prefs.duress: Switch {

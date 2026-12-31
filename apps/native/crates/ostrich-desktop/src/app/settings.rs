@@ -8,6 +8,10 @@ use ostrich_core::payload::{self, Payload};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::{Controller, error_text, now_ms};
+
+/// The apps' names: "off" turns them off.
+pub(super) const NOTIFY_KEY: &str = "ostrich-notifications";
+pub(super) const PREVIEWS_KEY: &str = "ostrich-notification-previews";
 use crate::view;
 use crate::{AppWindow, ChatChoice, Groups, Prefs};
 
@@ -44,6 +48,12 @@ impl Controller {
         let c = self.clone();
         p.on_set_privacy(move |presence, receipts| c.set_privacy(presence, receipts));
         let c = self.clone();
+        p.on_set_notify(move |on, previews| {
+            let _ = c.store.write(NOTIFY_KEY, if on { b"on" } else { b"off" });
+            let _ = c.store.write(PREVIEWS_KEY, if previews { b"on" } else { b"off" });
+            c.render_notify();
+        });
+        let c = self.clone();
         p.on_logout(move || c.logout());
         let c = self.clone();
         p.on_logout_all(move || c.logout_all());
@@ -53,7 +63,24 @@ impl Controller {
         DuressConfig::load(&self.store.clone())
     }
 
+    /// Notifications on (the default), and with the message's text (the
+    /// default of the Electron app, which this one replaces).
+    pub(super) fn notify_settings(&self) -> (bool, bool) {
+        let on = |k: &str| self.store.read_string(k).as_deref() != Some("off");
+        (on(NOTIFY_KEY), on(PREVIEWS_KEY))
+    }
+
+    fn render_notify(&self) {
+        let (on, previews) = self.notify_settings();
+        self.ui(move |w| {
+            let p = w.global::<Prefs>();
+            p.set_notify_on(on);
+            p.set_notify_previews(previews);
+        });
+    }
+
     pub(super) fn render_settings(&self) {
+        self.render_notify();
         let (lock_on, wipe_on, wipe_after, background, duress_on) = {
             let lock = self.lock();
             match lock.config() {
