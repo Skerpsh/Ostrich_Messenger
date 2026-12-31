@@ -99,6 +99,10 @@ impl Controller {
         d.on_stop_scan(move || c.stop_scan());
         let c = self.clone();
         d.on_approve(move || c.approve_code());
+        let c = self.clone();
+        d.on_open_link(move || c.open_device_link());
+        let c = self.clone();
+        d.on_close_link(move || c.close_device_link());
     }
 
     // --- this device, logged in by another ---
@@ -244,28 +248,62 @@ impl Controller {
 
     // --- approving another device ---
 
+    /// "Link a device": the dialog opens on the camera, if there is one.
+    fn open_device_link(&self) {
+        self.state.lock().unwrap().scanned = None;
+        self.ui(|w| {
+            let d = w.global::<Devices>();
+            d.set_link_code("".into());
+            d.set_link_client("".into());
+            d.set_link_error("".into());
+            d.set_notice("".into());
+            d.set_link_step("scan".into());
+            d.set_linking(true);
+        });
+        self.start_scan();
+    }
+
+    fn close_device_link(&self) {
+        self.stop_scan();
+        self.state.lock().unwrap().scanned = None;
+        self.ui(|w| {
+            let d = w.global::<Devices>();
+            d.set_linking(false);
+            d.set_link_code("".into());
+            d.set_link_client("".into());
+            d.set_link_error("".into());
+            d.set_notice("".into());
+        });
+    }
+
+    /// The dialog's next step, with an error to show in it.
+    fn link_step(&self, step: &'static str, error: String) {
+        self.ui(move |w| {
+            let d = w.global::<Devices>();
+            d.set_link_error(error.into());
+            d.set_link_step(step.into());
+        });
+    }
+
     fn check_code(&self, text: String) {
         let Some(acc) = self.client() else { return };
         let Some((id, public)) = api::parse_login_qr(&text) else {
-            self.ui(|w| {
-                let d = w.global::<Devices>();
-                d.set_link_client("".into());
-                d.set_notice("This is not a login code from Ostrich".into());
-            });
+            self.stop_scan();
+            self.link_step("failed", "This is not a login code from Ostrich".into());
             return;
         };
+        self.stop_scan();
         self.state.lock().unwrap().scanned = Some((id.clone(), public));
         let c = self.clone();
         self.rt.spawn(async move {
-            let (client, notice) = match acc.client.device_link_client(&id).await {
-                Ok(client) => (client_label(&client), String::new()),
-                Err(e) => (String::new(), error_text(&e)),
-            };
-            c.ui(move |w| {
-                let d = w.global::<Devices>();
-                d.set_link_client(client.into());
-                d.set_notice(notice.into());
-            });
+            match acc.client.device_link_client(&id).await {
+                Ok(client) => {
+                    let client = client_label(&client);
+                    c.ui(move |w| w.global::<Devices>().set_link_client(client.into()));
+                    c.link_step("confirm", String::new());
+                }
+                Err(e) => c.link_step("failed", error_text(&e)),
+            }
         });
     }
 
@@ -288,7 +326,7 @@ impl Controller {
                     c.ui(move |w| w.global::<Devices>().set_link_code(shown.into()));
                     c.check_code(text);
                 }
-                None => c.ui(|w| w.global::<Devices>().set_notice("No QR code was found in the picture".into())),
+                None => c.link_step("failed", "No QR code was found in the picture".into()),
             }
         });
     }
@@ -318,7 +356,7 @@ impl Controller {
                     let Some(buffer) = super::calls::image_of(picture) else { return };
                     let c = shown.clone();
                     shown.ui(move |w| {
-                        if w.global::<crate::Groups>().get_overlay() != "settings" {
+                        if w.global::<crate::Groups>().get_overlay() != "settings" || !w.global::<Devices>().get_linking() {
                             return c.stop_scan();
                         }
                         w.global::<Devices>().set_camera(Image::from_rgba8(buffer));
@@ -375,6 +413,7 @@ impl Controller {
             return;
         };
         let duress = self.state.lock().unwrap().duress;
+        self.ui(|w| w.global::<Devices>().set_link_busy(true));
         let c = self.clone();
         self.rt.spawn(async move {
             // Opened with the duress PIN: the account's key never goes to a
@@ -388,16 +427,11 @@ impl Controller {
                     .await
                     .map_err(|e| error_text(&e))
             };
-            let notice = match result {
-                Ok(()) => "The device is logged in".to_owned(),
-                Err(e) => e,
-            };
-            c.ui(move |w| {
-                let d = w.global::<Devices>();
-                d.set_link_client("".into());
-                d.set_link_code("".into());
-                d.set_notice(notice.into());
-            });
+            c.ui(|w| w.global::<Devices>().set_link_busy(false));
+            match result {
+                Ok(()) => c.link_step("done", String::new()),
+                Err(e) => c.link_step("failed", e),
+            }
             // Its session is listed once it has picked it up.
             tokio::time::sleep(Duration::from_secs(4)).await;
             c.load_sessions();

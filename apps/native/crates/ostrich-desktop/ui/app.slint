@@ -432,6 +432,14 @@ export global Devices {
     in property <image> camera;
     callback scan();
     callback stop-scan();
+    // "Link a device" (features/devices/link-device.tsx): its dialog, and
+    // its step: "scan", "confirm", "done" or "failed".
+    in property <bool> linking;
+    in property <string> link-step;
+    in property <string> link-error;
+    in property <bool> link-busy;
+    callback open-link();
+    callback close-link();
 }
 
 export struct RequestItem {
@@ -512,6 +520,13 @@ export struct LeftItem {
     text: string,
     // Not sendable as it is: to be written again.
     stale: bool,
+    // It goes to a group.
+    group: bool,
+}
+
+export struct LeftFile {
+    name: string,
+    size: string,
 }
 
 export global Disappear {
@@ -534,17 +549,23 @@ export global Disappear {
     callback dismiss-banner();
     // The message being written.
     in property <bool> editing;
-    in property <[string]> targets;
+    // The chats it can go to; the first is none.
+    in property <[ChatChoice]> targets;
     in-out property <int> target;
+    // Choosing the chat.
+    in-out property <bool> picking;
     in-out property <string> text;
-    in property <string> files;
+    in property <[LeftFile]> files;
+    // "Encrypting and sending file 1 of 2…" while saving.
+    in property <string> sending;
     in-out property <bool> heir;
     in property <bool> heir-kept;
     in-out property <string> ostrich-id;
     in property <string> error;
     in property <bool> saving;
-    callback add-files();
-    callback clear-files();
+    // Photos (true) or any files.
+    callback add-files(bool);
+    callback remove-file(int);
     callback save(string, int, bool, string);
     callback cancel();
 }
@@ -2797,6 +2818,190 @@ component Note inherits Text {
     font-size: 13px;
 }
 
+// "Link a device" (features/devices/link-device.tsx): the other device's
+// login code read with the camera, a picture or its text, then a question.
+component LinkDeviceDialog inherits Rectangle {
+    background: #00000073;
+    TouchArea {
+        clicked => {
+            if !Devices.link-busy {
+                Devices.close-link();
+            }
+        }
+    }
+    Rectangle {
+        width: min(420px, root.width - 48px);
+        height: min(root.height - 48px, content.preferred-height);
+        background: Theme.panel;
+        border-radius: 18px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    background: Theme.accent-soft;
+                    Icon {
+                        text: Devices.link-step == "done" ? Ic.checkmark-circle-outline : Devices.link-step == "scan" ? Ic.qr-code-outline : Ic.log-in-outline;
+                        size: 26px;
+                        color: Theme.accent;
+                    }
+                }
+            }
+            Text {
+                text: Devices.link-step == "done" ? "Device linked"
+                    : Devices.link-step == "confirm" ? "Log in on " + Devices.link-client + "?"
+                    : Devices.link-step == "failed" ? "Can’t link the device"
+                    : "Scan the QR code on the new device";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "scan": Text {
+                text: "On the new device choose \"Log in with a QR code\". Hold its code in front of the camera, open a picture of it (a screenshot will do) or paste its text.";
+                color: Theme.muted;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "scan" && Devices.scanning: Rectangle {
+                height: 200px;
+                border-radius: 12px;
+                clip: true;
+                background: #000;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Devices.camera;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "The camera's picture: hold the other device's login code in front of it";
+                }
+            }
+            if Devices.link-step == "scan": Input {
+                placeholder-text: "ostrich-login:…";
+                text <=> Devices.link-code;
+                accepted(text) => { Devices.check-code(text); }
+            }
+            if Devices.link-step == "scan" && Devices.notice != "": Text {
+                text: Devices.notice;
+                color: Theme.danger;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "scan": HorizontalLayout {
+                spacing: 10px;
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    variant: "secondary";
+                    icon: Ic.image-outline;
+                    text: "Picture";
+                    clicked => { Devices.read-picture(); }
+                }
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    variant: "secondary";
+                    icon: Ic.scan-outline;
+                    text: Devices.scanning ? "Stop" : "Camera";
+                    clicked => {
+                        if Devices.scanning {
+                            Devices.stop-scan();
+                        } else {
+                            Devices.scan();
+                        }
+                    }
+                }
+            }
+            if Devices.link-step == "scan": HorizontalLayout {
+                spacing: 10px;
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    variant: "secondary";
+                    text: "Cancel";
+                    clicked => { Devices.close-link(); }
+                }
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    text: "Check";
+                    enabled: Devices.link-code != "";
+                    clicked => { Devices.check-code(Devices.link-code); }
+                }
+            }
+            if Devices.link-step == "confirm": Text {
+                text: "It gets full access to your account and messages, as this device has.";
+                color: Theme.muted;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "confirm": Text {
+                text: "Only scan codes shown on your own devices. Nobody from Ostrich will ever ask you to scan one.";
+                color: Theme.danger;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "confirm" && Devices.link-error != "": Text {
+                text: Devices.link-error;
+                color: Theme.danger;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "confirm": HorizontalLayout {
+                spacing: 10px;
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    variant: "secondary";
+                    text: "Cancel";
+                    enabled: !Devices.link-busy;
+                    clicked => { Devices.close-link(); }
+                }
+                PrimaryButton {
+                    horizontal-stretch: 1;
+                    text: Devices.link-busy ? "…" : "Log in";
+                    enabled: !Devices.link-busy;
+                    clicked => { Devices.approve(); }
+                }
+            }
+            if Devices.link-step == "done": Text {
+                text: "It is logged in to your account now. You can log it out in Devices at any time.";
+                color: Theme.muted;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "failed": Text {
+                text: Devices.link-error != "" ? Devices.link-error : "Something went wrong";
+                color: Theme.danger;
+                font-size: 14px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Devices.link-step == "done": PrimaryButton {
+                text: "Done";
+                clicked => { Devices.close-link(); }
+            }
+            if Devices.link-step == "failed": PrimaryButton {
+                variant: "secondary";
+                text: "Close";
+                clicked => { Devices.close-link(); }
+            }
+        }
+    }
+}
+
 // A safety code (features/chat/safety-code.tsx): the digits or their QR
 // code, and the other's QR code read with the camera.
 component SafetyDialog inherits Dialog {
@@ -3953,6 +4158,258 @@ component Toggle inherits HorizontalLayout {
     }
 }
 
+// A message "If I disappear" sends (features/disappear/disappear-editor.tsx),
+// over the settings.
+component DisappearEditor inherits Rectangle {
+    background: #00000073;
+    TouchArea {
+        clicked => { Disappear.cancel(); }
+    }
+    Rectangle {
+        width: min(460px, root.width - 48px);
+        height: min(root.height * 0.92, body.preferred-height);
+        background: Theme.panel;
+        border-radius: 18px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: parent.width;
+                padding: 20px;
+                spacing: 14px;
+                Heading { text: Disappear.picking ? "Send it to…" : "A message if you disappear"; }
+                if Disappear.picking: VerticalLayout {
+                    for target[i] in Disappear.targets: Rectangle {
+                        visible: i > 0;
+                        height: i > 0 ? 48px : 0;
+                        border-radius: 12px;
+                        background: Disappear.target == i ? Theme.accent-soft : target-touch.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: target.title;
+                        accessible-action-default => { Disappear.target = i; Disappear.picking = false; }
+                        target-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Disappear.target = i;
+                                Disappear.picking = false;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                text: target.icon;
+                                size: 18px;
+                                color: Theme.muted;
+                            }
+                            Text {
+                                text: target.title;
+                                color: Theme.text;
+                                font-size: 15px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+                if Disappear.picking: PrimaryButton {
+                    variant: "secondary";
+                    text: "Cancel";
+                    clicked => { Disappear.picking = false; }
+                }
+                if !Disappear.picking: Rectangle {
+                    height: 44px;
+                    border-radius: 12px;
+                    background: to-touch.has-hover ? Theme.hover : Theme.panel-alt;
+                    accessible-role: button;
+                    accessible-label: Disappear.target > 0 ? "To " + Disappear.targets[Disappear.target].title : "Choose whom it goes to";
+                    accessible-action-default => { Disappear.picking = true; }
+                    to-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Disappear.picking = true; }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            text: Disappear.target > 0 ? Disappear.targets[Disappear.target].icon : Ic.person-outline;
+                            size: 18px;
+                            color: Theme.muted;
+                        }
+                        Text {
+                            text: Disappear.target > 0 ? "To " + Disappear.targets[Disappear.target].title : "Choose whom it goes to";
+                            color: Disappear.target > 0 ? Theme.text : Theme.muted;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            text: Ic.chevron-forward;
+                            size: 16px;
+                            color: Theme.muted;
+                        }
+                    }
+                }
+                if !Disappear.picking: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Message"; color: Theme.muted; font-size: 13px; font-weight: 600; }
+                    Rectangle {
+                        height: 120px;
+                        border-radius: 14px;
+                        background: Theme.panel-alt;
+                        border-width: left-text.has-focus ? 1px : 0;
+                        border-color: Theme.accent;
+                        left-text := TextInput {
+                            x: 14px;
+                            y: 12px;
+                            width: parent.width - 28px;
+                            height: parent.height - 24px;
+                            text <=> Disappear.text;
+                            color: Theme.text;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                            single-line: false;
+                            accessible-label: "Message";
+                        }
+                        if Disappear.text == "": Text {
+                            x: 14px;
+                            y: 12px;
+                            text: "What they should know…";
+                            color: Theme.muted;
+                            font-size: 15px;
+                        }
+                    }
+                }
+                if !Disappear.picking && Disappear.files.length > 0: VerticalLayout {
+                    spacing: 8px;
+                    for file[i] in Disappear.files: Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: Theme.panel-alt;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 6px;
+                            spacing: 10px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                text: Ic.document-outline;
+                                size: 18px;
+                                color: Theme.muted;
+                            }
+                            Text {
+                                text: file.name;
+                                color: Theme.text;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: file.size;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Ic.close;
+                                label: "Remove " + file.name;
+                                size: 16px;
+                                tint: Theme.muted;
+                                clicked => { Disappear.remove-file(i); }
+                            }
+                        }
+                    }
+                }
+                if !Disappear.picking && Disappear.sending != "": Note { text: Disappear.sending; }
+                if !Disappear.picking && Disappear.files.length < 10: HorizontalLayout {
+                    spacing: 10px;
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        variant: "secondary";
+                        icon: Ic.image-outline;
+                        text: "Photo";
+                        clicked => { Disappear.add-files(true); }
+                    }
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        variant: "secondary";
+                        icon: Ic.document-outline;
+                        text: "File";
+                        clicked => { Disappear.add-files(false); }
+                    }
+                }
+                if !Disappear.picking: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { text: "Leave my OstrichID"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                        Text { text: "Off unless you turn it on."; color: Theme.muted; font-size: 13px; }
+                    }
+                    Toggle {
+                        checked <=> Disappear.heir;
+                    }
+                }
+                if !Disappear.picking && Disappear.heir: Text {
+                    text: "Whoever reads this message gets your OstrichID. With your password too, they can log in as you and read all your messages, and an OstrichID cannot be changed. If it goes off by mistake, they keep it. To log in they also need your password: write it in the message only if you mean it.";
+                    color: Theme.danger;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if !Disappear.picking && Disappear.heir: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: Disappear.heir-kept ? "Your OstrichID (kept; type it to change)" : "Your OstrichID";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    Input {
+                        height: 48px;
+                        placeholder-text: "XXXX-XXXX-XXXX-XXXX-XXXX";
+                        text <=> Disappear.ostrich-id;
+                        accessible-label: "Your OstrichID";
+                    }
+                }
+                if !Disappear.picking && Disappear.error != "": Text {
+                    text: Disappear.error;
+                    color: Theme.danger;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if !Disappear.picking: HorizontalLayout {
+                    spacing: 10px;
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        variant: "secondary";
+                        text: "Cancel";
+                        clicked => { Disappear.cancel(); }
+                    }
+                    PrimaryButton {
+                        horizontal-stretch: 1;
+                        icon: Ic.checkmark;
+                        text: Disappear.saving ? "Saving…" : "Save";
+                        enabled: !Disappear.saving;
+                        clicked => { Disappear.save(Disappear.text, Disappear.target, Disappear.heir, Disappear.ostrich-id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A row with an icon, a label, a hint and a switch.
 component ToggleRow inherits Rectangle {
     in property <string> icon;
@@ -4716,24 +5173,22 @@ component SettingsPane inherits Rectangle {
                             alignment: start;
                             SettingsGroup {
                                 title: "NOTIFICATIONS";
+                                footer: Prefs.notify-on && !Prefs.notify-previews
+                                    ? "Notifications only say “New message”, so the text does not appear on a locked or shared screen. Muted chats stay quiet."
+                                    : "Muted chats stay quiet; a mention comes through anyway.";
                                 VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
-                                    alignment: start;
-                                    Toggle {
-                                        text: "Notifications";
+                                    ToggleRow {
+                                        icon: Ic.notifications-outline;
+                                        text: "Desktop notifications";
                                         checked: Prefs.notify-on;
                                         toggled => { Prefs.set-notify(self.checked, Prefs.notify-previews); }
                                     }
-                                    if Prefs.notify-on: Toggle {
+                                    if Prefs.notify-on: SettingsDivider { }
+                                    if Prefs.notify-on: ToggleRow {
+                                        icon: Ic.eye-outline;
                                         text: "Show message text";
                                         checked: Prefs.notify-previews;
                                         toggled => { Prefs.set-notify(Prefs.notify-on, self.checked); }
-                                    }
-                                    Note {
-                                        text: Prefs.notify-on && !Prefs.notify-previews
-                                            ? "Notifications only say “New message”, so the text does not appear on a locked or shared screen. Muted chats stay quiet."
-                                            : "Muted chats stay quiet; a mention comes through anyway.";
                                     }
                                 }
                             }
@@ -5070,11 +5525,21 @@ component SettingsPane inherits Rectangle {
                             alignment: start;
                             SettingsGroup {
                                 title: "DEVICES";
+                                SettingsRow {
+                                    icon: Ic.qr-code-outline;
+                                    text: "Link a device";
+                                    clicked => { Devices.open-link(); }
+                                }
                                 VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    padding-bottom: 12px;
                                     alignment: start;
-                                    for device in Devices.list: HorizontalLayout {
+                                    for device in Devices.list: VerticalLayout {
+                                    SettingsDivider { }
+                                    HorizontalLayout {
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
                                         spacing: 14px;
                                         min-height: 40px;
                                         Icon {
@@ -5095,56 +5560,8 @@ component SettingsPane inherits Rectangle {
                                             clicked => { Devices.end(device.id); }
                                         }
                                     }
-                                    Note { text: "Link a device: on the new device choose \"Log in with a QR code\", then scan the code with the camera, paste its text here or open a picture of it (a screenshot will do)."; }
-                                    Input {
-                                        placeholder-text: "ostrich-login:…";
-                                        text <=> Devices.link-code;
-                                        accepted(text) => { Devices.check-code(text); }
                                     }
-                                    HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        SmallButton { text: "Check"; clicked => { Devices.check-code(Devices.link-code); } }
-                                        SmallButton { text: "Open a picture"; clicked => { Devices.read-picture(); } }
-                                        SmallButton {
-                                            text: Devices.scanning ? "Stop the camera" : "Scan with the camera";
-                                            clicked => {
-                                                if Devices.scanning {
-                                                    Devices.stop-scan();
-                                                } else {
-                                                    Devices.scan();
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if Devices.scanning: HorizontalLayout {
-                                        alignment: start;
-                                        Rectangle {
-                                            width: 320px;
-                                            height: 180px;
-                                            border-radius: 8px;
-                                            clip: true;
-                                            background: #000;
-                                            Image {
-                                                width: parent.width;
-                                                height: parent.height;
-                                                source: Devices.camera;
-                                                image-fit: contain;
-                                                accessible-role: image;
-                                                accessible-label: "The camera's picture: hold the other device's login code in front of it";
-                                            }
-                                        }
-                                    }
-                                    if Devices.link-client != "": Text {
-                                        text: "Log in this device (" + Devices.link-client + ") to your account?";
-                                        color: Theme.text;
-                                        wrap: word-wrap;
-                                    }
-                                    if Devices.link-client != "": HorizontalLayout {
-                                        alignment: start;
-                                        SmallButton { text: "Approve"; clicked => { Devices.approve(); } }
-                                    }
-                                    if Devices.notice != "": Note { text: Devices.notice; }
+                                    if Devices.notice != "" && !Devices.linking: Note { text: Devices.notice; }
                                 }
                             }
                         }
@@ -5332,143 +5749,121 @@ component SettingsPane inherits Rectangle {
                             spacing: 22px;
                             alignment: start;
                             SettingsGroup {
-                                title: "IF I DISAPPEAR";
-                                VerticalLayout {
+                                footer: "If you do not open Ostrich for the days you choose, on any device, the messages below are sent for you, marked as sent automatically. A week, a day and an hour before, your phones are notified; opening Ostrich starts the days again. The messages are encrypted here like any other: the server keeps them as ciphertext and only knows whom they go to and when.";
+                                off-box := VerticalLayout {
+                                    property <bool> confirm-off;
                                     padding: 16px;
                                     spacing: 12px;
-                                    alignment: start;
-                                    Note { text: "If you do not open Ostrich for the days you choose, on any device, the messages below are sent for you, marked as sent automatically. A week, a day and an hour before, your phones are notified; opening Ostrich starts the days again. The messages are encrypted here like any other: the server keeps them as ciphertext and only knows whom they go to and when."; }
-                                    Text { text: Disappear.summary; color: Disappear.gone-off ? Theme.accent : Disappear.on ? Theme.text : Theme.text-soft; wrap: word-wrap; }
-                                    off-box := VerticalLayout {
+                                    Text {
+                                        text: Disappear.summary;
+                                        color: Disappear.gone-off ? Theme.accent : Disappear.on ? Theme.text : Theme.text-soft;
+                                        font-size: 15px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
                                         spacing: 8px;
-                                        property <bool> confirm-off;
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            alignment: start;
-                                            for preset in [7, 30, 90, 180, 365]: Chip {
-                                                text: preset == 365 ? "A year" : preset + " days";
-                                                selected: Disappear.days == preset;
-                                                clicked => {
-                                                    Disappear.days = preset;
-                                                    Disappear.days-edited(Disappear.days);
-                                                }
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            alignment: start;
-                                            Text { text: "Days without Ostrich:"; color: Theme.text; vertical-alignment: center; }
-                                            Input {
-                                                width: 90px;
-                                                input-type: InputType.number;
-                                                placeholder-text: "30";
-                                                text <=> Disappear.days;
-                                                edited(text) => { Disappear.days-edited(text); }
-                                            }
-                                            if Disappear.days-problem != "": Text { text: Disappear.days-problem; color: Theme.danger; vertical-alignment: center; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 16px;
-                                            alignment: start;
-                                            if Disappear.days != "" && Disappear.days-problem == "" && !(Disappear.on && Disappear.days == Disappear.saved-days): SmallButton {
-                                                text: Disappear.on ? "Save the days" : "Turn on";
-                                                clicked => { Disappear.save-days(Disappear.days); }
-                                            }
-                                            if Disappear.on || Disappear.gone-off: SmallButton {
-                                                text: off-box.confirm-off ? "Click again: turn it off and delete the messages" : "Turn off";
-                                                clicked => {
-                                                    if (off-box.confirm-off) {
-                                                        off-box.confirm-off = false;
-                                                        Disappear.turn-off();
-                                                    } else {
-                                                        off-box.confirm-off = true;
-                                                    }
-                                                }
+                                        alignment: start;
+                                        for preset in [7, 30, 90, 180, 365]: Chip {
+                                            text: preset == 365 ? "A year" : preset + " days";
+                                            selected: Disappear.days == preset;
+                                            clicked => {
+                                                Disappear.days = preset;
+                                                Disappear.days-edited(Disappear.days);
                                             }
                                         }
                                     }
-                                    if Disappear.on: Text { text: "Messages"; color: Theme.text; font-weight: 600; }
-                                    if Disappear.on: Note { text: "Each goes to one chat or group. A group's message must be written again when its key changes (someone left)."; }
-                                    if Disappear.on: VerticalLayout {
+                                    VerticalLayout {
                                         spacing: 6px;
-                                        for left in Disappear.messages: HorizontalLayout {
-                                            spacing: 12px;
+                                        Text { text: "Days without Ostrich"; color: Theme.muted; font-size: 13px; font-weight: 600; }
+                                        Input {
+                                            height: 48px;
+                                            input-type: InputType.number;
+                                            placeholder-text: "30";
+                                            text <=> Disappear.days;
+                                            accessible-label: "Days without Ostrich";
+                                            edited(text) => { Disappear.days-edited(text); }
+                                        }
+                                        if Disappear.days != "" && Disappear.days-problem != "": Text {
+                                            text: Disappear.days-problem;
+                                            color: Theme.danger;
+                                            font-size: 13px;
+                                        }
+                                    }
+                                    if Disappear.notice != "": Text {
+                                        text: Disappear.notice;
+                                        color: Theme.danger;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    PrimaryButton {
+                                        icon: Disappear.on ? Ic.checkmark : Ic.timer-outline;
+                                        text: Disappear.on ? "Save the days" : "Turn on";
+                                        enabled: Disappear.days != "" && Disappear.days-problem == "" && !(Disappear.on && Disappear.days == Disappear.saved-days);
+                                        clicked => { Disappear.save-days(Disappear.days); }
+                                    }
+                                    if Disappear.on || Disappear.gone-off: PrimaryButton {
+                                        variant: "danger";
+                                        text: off-box.confirm-off ? "Tap again: turn it off and delete the messages" : "Turn off";
+                                        clicked => {
+                                            if (off-box.confirm-off) {
+                                                off-box.confirm-off = false;
+                                                Disappear.turn-off();
+                                            } else {
+                                                off-box.confirm-off = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if Disappear.on: SettingsGroup {
+                                title: "MESSAGES";
+                                footer: "Each goes to one chat or group. A group's message must be written again when its key changes (someone left).";
+                                for left[i] in Disappear.messages: VerticalLayout {
+                                    if i > 0: SettingsDivider { }
+                                    Rectangle {
+                                        background: left-touch.has-hover ? Theme.hover : transparent;
+                                        accessible-role: button;
+                                        accessible-label: left.title;
+                                        accessible-action-default => { Disappear.edit(left.id); }
+                                        left-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { Disappear.edit(left.id); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 8px;
+                                            padding-top: 10px;
+                                            padding-bottom: 10px;
+                                            spacing: 14px;
+                                            Icon {
+                                                y: (parent.height - self.height) / 2;
+                                                text: left.stale ? Ic.warning-outline : left.group ? Ic.people-outline : Ic.person-outline;
+                                                size: 20px;
+                                                color: left.stale ? Theme.danger : Theme.muted;
+                                            }
                                             VerticalLayout {
                                                 horizontal-stretch: 1;
-                                                Text { text: left.title; color: Theme.text; overflow: elide; }
-                                                Text { text: left.text; color: left.stale ? Theme.danger : Theme.muted; font-size: 12px; overflow: elide; }
+                                                alignment: center;
+                                                spacing: 2px;
+                                                Text { text: left.title; color: Theme.text; font-size: 16px; overflow: elide; }
+                                                Text { text: left.text; color: left.stale ? Theme.danger : Theme.muted; font-size: 13px; overflow: elide; }
                                             }
-                                            SmallButton { text: "Edit"; clicked => { Disappear.edit(left.id); } }
-                                            SmallButton { text: "Delete"; clicked => { Disappear.delete(left.id); } }
-                                        }
-                                    }
-                                    if Disappear.on && !Disappear.editing: HorizontalLayout {
-                                        alignment: start;
-                                        SmallButton { text: "Add a message"; clicked => { Disappear.edit(""); } }
-                                    }
-                                    if Disappear.on && Disappear.editing: Rectangle {
-                                        background: Theme.panel-alt;
-                                        border-radius: 8px;
-                                        VerticalLayout {
-                                            padding: 10px;
-                                            spacing: 8px;
-                                            HorizontalLayout {
-                                                spacing: 8px;
-                                                Text { text: "Send it to"; color: Theme.text; vertical-alignment: center; }
-                                                ComboBox {
-                                                    horizontal-stretch: 1;
-                                                    model: Disappear.targets;
-                                                    current-index <=> Disappear.target;
-                                                }
-                                            }
-                                            TextEdit {
-                                                height: 90px;
-                                                wrap: word-wrap;
-                                                placeholder-text: "Message";
-                                                text <=> Disappear.text;
-                                            }
-                                            if Disappear.files != "": Text { text: "📎 " + Disappear.files; color: Theme.text-soft; wrap: word-wrap; }
-                                            HorizontalLayout {
-                                                spacing: 16px;
-                                                alignment: start;
-                                                SmallButton { text: "Add files"; clicked => { Disappear.add-files(); } }
-                                                if Disappear.files != "": SmallButton { text: "Remove files"; clicked => { Disappear.clear-files(); } }
-                                            }
-                                            HorizontalLayout {
-                                                spacing: 8px;
-                                                VerticalLayout {
-                                                    horizontal-stretch: 1;
-                                                    Text { text: "Leave my OstrichID"; color: Theme.text; }
-                                                    Text { text: "Off unless you turn it on."; color: Theme.muted; font-size: 12px; }
-                                                }
-                                                Toggle { checked <=> Disappear.heir; }
-                                            }
-                                            if Disappear.heir: Text {
-                                                text: "Whoever reads this message gets your OstrichID. With your password too, they can log in as you and read all your messages, and an OstrichID cannot be changed. If it goes off by mistake, they keep it. To log in they also need your password: write it in the message only if you mean it.";
-                                                color: Theme.danger;
-                                                wrap: word-wrap;
-                                            }
-                                            if Disappear.heir: Input {
-                                                placeholder-text: Disappear.heir-kept ? "Your OstrichID (kept; type it to change)" : "Your OstrichID";
-                                                text <=> Disappear.ostrich-id;
-                                            }
-                                            if Disappear.error != "": Text { text: Disappear.error; color: Theme.danger; wrap: word-wrap; }
-                                            HorizontalLayout {
-                                                spacing: 16px;
-                                                alignment: start;
-                                                SmallButton {
-                                                    text: Disappear.saving ? "Saving…" : "Save";
-                                                    clicked => {
-                                                        if (!Disappear.saving) {
-                                                            Disappear.save(Disappear.text, Disappear.target, Disappear.heir, Disappear.ostrich-id);
-                                                        }
-                                                    }
-                                                }
-                                                SmallButton { text: "Cancel"; clicked => { Disappear.cancel(); } }
+                                            IconButton {
+                                                y: (parent.height - self.height) / 2;
+                                                icon: Ic.trash-outline;
+                                                label: "Delete the message";
+                                                size: 18px;
+                                                tint: Theme.muted;
+                                                clicked => { Disappear.delete(left.id); }
                                             }
                                         }
                                     }
-                                    if Disappear.notice != "": Note { text: Disappear.notice; }
+                                }
+                                if Disappear.messages.length > 0: SettingsDivider { }
+                                SettingsRow {
+                                    icon: Ic.add-circle-outline;
+                                    text: "Add a message";
+                                    clicked => { Disappear.edit(""); }
                                 }
                             }
                         }
@@ -5630,24 +6025,11 @@ component SettingsPane inherits Rectangle {
                             spacing: 22px;
                             alignment: start;
                             SettingsGroup {
-                                title: "HELP";
-                                VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
-                                    alignment: start;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        alignment: start;
-                                        SmallButton {
-                                            text: "Contact support";
-                                            clicked => { Prefs.contact-support(); }
-                                        }
-                                        Text {
-                                            text: "support@ostrich-messenger.com";
-                                            color: Theme.muted;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                                SettingsRow {
+                                    icon: Ic.mail-outline;
+                                    text: "Contact support";
+                                    value: "support@ostrich-messenger.com";
+                                    clicked => { Prefs.contact-support(); }
                                 }
                             }
                             SettingsGroup {
@@ -7142,6 +7524,8 @@ component ChatScreen inherits Rectangle {
             }
             }
         }
+        if Groups.overlay == "settings" && Disappear.editing: DisappearEditor { }
+        if Groups.overlay == "settings" && Devices.linking: LinkDeviceDialog { }
         if Groups.overlay == "safety": SafetyDialog { }
         if Groups.overlay == "group": GroupDialog { }
         if Groups.overlay == "join": JoinDialog { }

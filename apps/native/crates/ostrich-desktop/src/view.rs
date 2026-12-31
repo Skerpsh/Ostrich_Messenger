@@ -10,8 +10,8 @@ use ostrich_core::payload::Attachment;
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 pub use ostrich_core::show::{
-    Me, attachments_label, chat_title, clock, date_time, decrypt, format_duration, format_size, group_info, is_image, is_voice, long_date,
-    millis_of, payload_of, quote_text, short_time, summary,
+    Me, attachments_label, chat_title, clock, decrypt, format_duration, format_size, group_info, is_image, is_voice, long_date, millis_of,
+    payload_of, quote_text, short_time, summary,
 };
 
 use crate::{ChatItem, FileItem, MessageItem, ReactionItem};

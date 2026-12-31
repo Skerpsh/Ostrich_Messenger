@@ -16,6 +16,8 @@ pub fn glyph(name: &str) -> &'static str {
         "desktop-outline" => "\u{f29f}",
         "terminal-outline" => "\u{f5c9}",
         "help-circle-outline" => "\u{f37e}",
+        "people-outline" => "\u{f4a3}",
+        "person-outline" => "\u{f4ac}",
         _ => "",
     }
 }

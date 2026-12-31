@@ -196,6 +196,13 @@ pub fn date_time(rfc3339: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The day with the year, as the apps' formatDate: "01.01.2027".
+pub fn full_date(rfc3339: &str) -> String {
+    local_time(rfc3339)
+        .map(|t| format!("{:02}.{:02}.{}", t.day(), u8::from(t.month()), t.year()))
+        .unwrap_or_default()
+}
+
 /// With the year, as the apps' formatWhen: "01.01.2027 20:37".
 pub fn full_date_time(rfc3339: &str) -> String {
     local_time(rfc3339)

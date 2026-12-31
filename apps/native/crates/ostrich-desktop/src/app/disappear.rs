@@ -15,7 +15,7 @@ use super::{Controller, error_text, now_ms};
 use ostrich_core::crypto::Decrypted;
 
 use crate::view;
-use crate::{Disappear, LeftItem};
+use crate::{ChatChoice, Disappear, LeftFile, LeftItem};
 
 /// Once in this long at most, while the app is in use.
 const ALIVE_EVERY_MS: u64 = 10 * 60 * 1000;
@@ -51,12 +51,15 @@ impl Controller {
         let c = self.clone();
         d.on_edit(move |id| c.edit_left(id.to_string()));
         let c = self.clone();
-        d.on_add_files(move || c.add_left_files());
+        d.on_add_files(move |photo| c.add_left_files(photo));
         let c = self.clone();
-        d.on_clear_files(move || {
-            if let Some(draft) = c.state.lock().unwrap().left.as_mut() {
-                draft.kept.clear();
-                draft.picked.clear();
+        d.on_remove_file(move |i| {
+            if let (Some(draft), Ok(i)) = (c.state.lock().unwrap().left.as_mut(), usize::try_from(i)) {
+                if i < draft.kept.len() {
+                    draft.kept.remove(i);
+                } else if i - draft.kept.len() < draft.picked.len() {
+                    draft.picked.remove(i - draft.kept.len());
+                }
             }
             c.show_left_files();
         });
@@ -134,12 +137,12 @@ impl Controller {
         let summary = match &status.switch {
             Some(s) if s.triggered_at.is_some() => format!(
                 "It went off on {}: your messages were sent. Turn it on again to write new ones.",
-                view::date_time(s.triggered_at.as_deref().unwrap_or_default())
+                ostrich_core::show::full_date(s.triggered_at.as_deref().unwrap_or_default())
             ),
             Some(s) => format!(
                 "On. You last opened Ostrich on {}; without you, it goes off on {}.",
-                view::date_time(&s.last_active_at),
-                view::date_time(s.due_at.as_deref().unwrap_or_default())
+                ostrich_core::show::full_date(&s.last_active_at),
+                ostrich_core::show::full_date(s.due_at.as_deref().unwrap_or_default())
             ),
             None => "Off.".to_owned(),
         };
@@ -176,6 +179,7 @@ impl Controller {
                         }
                         .into(),
                         stale: m.stale,
+                        group: chat.is_some_and(|c| c.kind == "group"),
                     }
                 })
                 .collect();
@@ -186,7 +190,7 @@ impl Controller {
             } else if let Some(at) = status.switch.as_ref().and_then(|s| s.triggered_at.as_deref()) {
                 format!(
                     "\"If I disappear\" went off on {}: your messages were sent. Turn it on again in Settings.",
-                    view::date_time(at)
+                    ostrich_core::show::full_date(at)
                 )
             } else {
                 format!(
@@ -279,12 +283,12 @@ impl Controller {
             let mut s = self.state.lock().unwrap();
             // Chats and groups; not Saved messages, nor rooms (their member
             // is a persona, made at each entry).
-            let chats: Vec<(String, String)> = s
+            let chats: Vec<(String, String, bool)> = s
                 .chats
                 .iter()
                 .filter(|c| c.kind == "direct" || c.kind == "group")
                 .filter(|c| shown.as_ref().is_none_or(|d| d.shows(&c.id)))
-                .filter_map(|c| s.me().map(|me| (c.id.clone(), view::chat_title(&me, c))))
+                .filter_map(|c| s.me().map(|me| (c.id.clone(), view::chat_title(&me, c), c.kind == "group")))
                 .collect();
             let saved = s.disappear.as_ref().and_then(|d| d.messages.iter().find(|m| m.id == id)).cloned();
             if saved.is_none() && s.disappear.as_ref().is_some_and(|d| d.messages.len() >= MAX_MESSAGES) {
@@ -302,7 +306,7 @@ impl Controller {
             let mut text = String::new();
             let mut target = 0;
             if let Some(m) = &saved {
-                target = chats.iter().position(|(id, _)| id == &m.chat_id).map_or(0, |i| i + 1);
+                target = chats.iter().position(|(id, _, _)| id == &m.chat_id).map_or(0, |i| i + 1);
                 let chat = s.chats.iter().find(|c| c.id == m.chat_id);
                 if let (Some(me), Some(chat)) = (s.me(), chat)
                     && let Decrypted::Ok(plain) = view::decrypt(&me, chat, &m.id, me.id, &m.content)
@@ -314,10 +318,16 @@ impl Controller {
                 }
             }
             let heir = !draft.heir.is_empty();
-            s.left_targets = chats.iter().map(|(id, _)| id.clone()).collect();
+            s.left_targets = chats.iter().map(|(id, _, _)| id.clone()).collect();
             s.left = Some(draft);
-            let mut targets = vec!["Choose a chat…".to_owned()];
-            targets.extend(chats.into_iter().map(|(_, title)| title));
+            // The first is none chosen yet.
+            let mut targets = vec![ChatChoice::default()];
+            targets.extend(chats.into_iter().map(|(id, title, group)| ChatChoice {
+                id: id.into(),
+                title: title.into(),
+                icon: crate::icons::glyph(if group { "people-outline" } else { "person-outline" }).into(),
+                ..Default::default()
+            }));
             (s.left.is_some(), text, target, targets, heir)
         };
         if !draft {
@@ -325,8 +335,8 @@ impl Controller {
         }
         self.ui(move |w| {
             let d = w.global::<Disappear>();
-            let targets: Vec<slint::SharedString> = targets.into_iter().map(Into::into).collect();
             d.set_targets(ModelRc::new(VecModel::from(targets)));
+            d.set_picking(false);
             d.set_target(target as i32);
             d.set_text(text.into());
             d.set_heir(heir);
@@ -350,24 +360,38 @@ impl Controller {
     }
 
     fn show_left_files(&self) {
-        let line = {
+        let files: Vec<LeftFile> = {
             let s = self.state.lock().unwrap();
             let Some(draft) = s.left.as_ref() else { return };
             draft
                 .kept
                 .iter()
-                .map(|a| a.name.clone())
-                .chain(draft.picked.iter().map(|p| p.name.clone()))
-                .collect::<Vec<_>>()
-                .join(", ")
+                .map(|a| (a.name.clone(), a.size))
+                .chain(draft.picked.iter().map(|p| (p.name.clone(), p.bytes.len() as i64)))
+                .map(|(name, size)| LeftFile {
+                    name: name.into(),
+                    size: view::format_size(size).into(),
+                })
+                .collect()
         };
-        self.ui(move |w| w.global::<Disappear>().set_files(line.into()));
+        self.ui(move |w| {
+            let d = w.global::<Disappear>();
+            d.set_files(ModelRc::new(VecModel::from(files)));
+            d.set_sending("".into());
+        });
     }
 
-    fn add_left_files(&self) {
+    fn add_left_files(&self, photo: bool) {
         let c = self.clone();
         self.rt.spawn(async move {
-            let Some(handles) = rfd::AsyncFileDialog::new().set_title("Add files").pick_files().await else {
+            let dialog = if photo {
+                rfd::AsyncFileDialog::new()
+                    .set_title("Add photos")
+                    .add_filter("Pictures", &["jpg", "jpeg", "png", "webp", "gif"])
+            } else {
+                rfd::AsyncFileDialog::new().set_title("Add files")
+            };
+            let Some(handles) = dialog.pick_files().await else {
                 return;
             };
             let paths: Vec<_> = handles.iter().map(|h| h.path().to_path_buf()).collect();
@@ -448,7 +472,7 @@ impl Controller {
                 if !fake {
                     for (i, p) in picked.iter().enumerate() {
                         let line = format!("Encrypting and sending file {} of {}…", i + 1, picked.len());
-                        c.ui(move |w| w.global::<Disappear>().set_files(line.into()));
+                        c.ui(move |w| w.global::<Disappear>().set_sending(line.into()));
                         let up = acc.client.upload_attachment(&p.bytes).await.map_err(|e| error_text(&e))?;
                         attachments.push(Attachment {
                             id: up.id,
