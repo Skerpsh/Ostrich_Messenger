@@ -438,6 +438,7 @@ impl Controller {
         self.state.lock().unwrap().new_ostrich_id = pending.clone();
         let locked = self.lock().is_locked();
         self.ui(move |w| {
+            w.set_own_initial(crate::view::initial_of(&saved.username).into());
             w.set_username(saved.username.into());
             if let Some(id) = &pending {
                 w.set_new_ostrich_id(id.as_str().into());
@@ -555,6 +556,7 @@ impl Controller {
             w.set_login_password("".into());
             w.set_login_confirm("".into());
             w.set_login_ostrich_id("".into());
+            w.set_own_initial(crate::view::initial_of(&username).into());
             w.set_username(username.into());
             match new_id {
                 Some(id) => {
@@ -1187,16 +1189,13 @@ impl Controller {
             } else if chat.kind == "group" {
                 format!("{} members", chat.member_count)
             } else if chat.kind == "saved" {
-                String::new()
+                "only you".into()
             } else if chat.online {
                 "online".into()
             } else if chat.public_key.is_empty() {
                 "has not set up encryption yet".into()
             } else {
-                chat.last_seen_at
-                    .as_deref()
-                    .map(|t| format!("last seen {}", view::short_time(t)))
-                    .unwrap_or_default()
+                ostrich_core::show::last_seen(chat.last_seen_at.as_deref())
             };
             let key_changed = chat.kind == "direct" && s.known.changed(&chat.user_id, &chat.public_key, &chat.signing_key);
             let (banner, danger) = if key_changed {
@@ -1236,9 +1235,18 @@ impl Controller {
             } else {
                 String::new()
             };
+            let tone = if !typing.is_empty() && chat.kind != "room" {
+                "accent"
+            } else if chat.kind == "direct" && chat.online {
+                "online"
+            } else {
+                ""
+            };
             (
                 view::chat_title(&me, chat),
                 subtitle,
+                tone,
+                view::chat_item(&me, chat, None),
                 banner,
                 danger,
                 key_changed,
@@ -1247,10 +1255,12 @@ impl Controller {
                 chat.kind == "direct",
             )
         };
-        let (title, subtitle, banner, danger, key_changed, safety, peer, direct) = header;
+        let (title, subtitle, tone, item, banner, danger, key_changed, safety, peer, direct) = header;
         self.ui(move |w| {
             w.set_chat_title(title.into());
             w.set_chat_subtitle(subtitle.into());
+            w.set_chat_subtitle_tone(tone.into());
+            w.set_open_chat_item(item);
             let g = w.global::<Groups>();
             g.set_banner(banner.into());
             g.set_banner_danger(danger);
@@ -1275,21 +1285,28 @@ impl Controller {
                 let mut s = state.lock().unwrap();
                 let focus_id = s.focus.as_ref().map(|f| f.0.clone());
                 let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
-                let mut items: Vec<MessageItem> = s
+                // Own messages on their way, unless the server's own copy came first.
+                let outgoing: Vec<(ostrich_core::api::Message, &str)> = s
+                    .outbox
+                    .iter()
+                    .filter(|o| o.chat_id == chat.id && !s.messages.iter().any(|m| m.id == o.id))
+                    .map(|o| (o.as_message(), if o.failed() { "failed" } else { "sending" }))
+                    .collect();
+                let all: Vec<(&ostrich_core::api::Message, Option<&str>)> = s
                     .messages
                     .iter()
-                    .map(|m| view::message_item(&me, chat, m, s.peer_read_at.as_deref(), None, &s.files, &mut to_load))
+                    .map(|m| (m, None))
+                    .chain(outgoing.iter().map(|(m, st)| (m, Some(*st))))
                     .collect();
-                // Own messages on their way, unless the server's own copy came first.
-                items.extend(
-                    s.outbox
-                        .iter()
-                        .filter(|o| o.chat_id == chat.id && !s.messages.iter().any(|m| m.id == o.id))
-                        .map(|o| {
-                            let status = if o.failed() { "failed" } else { "sending" };
-                            view::message_item(&me, chat, &o.as_message(), None, Some(status), &s.files, &mut to_load)
-                        }),
-                );
+                let mut items: Vec<MessageItem> = all
+                    .iter()
+                    .map(|(m, status)| {
+                        let read = if status.is_none() { s.peer_read_at.as_deref() } else { None };
+                        view::message_item(&me, chat, m, read, *status, &s.files, &mut to_load)
+                    })
+                    .collect();
+                let messages: Vec<&ostrich_core::api::Message> = all.iter().map(|(m, _)| *m).collect();
+                view::group_rows(&messages, &mut items);
                 let row = focus_id.as_ref().and_then(|id| items.iter().position(|m| m.id == id.as_str()));
                 let has_more = s.has_more;
                 // Found: shown; not loaded yet: older pages, up to a point.
@@ -1607,6 +1624,8 @@ impl Controller {
                 if let Some(text) = text {
                     self.state.lock().unwrap().editing = Some(id.clone());
                     w.set_editing(id.into());
+                    w.global::<crate::Talk>()
+                        .set_editing_text(text.split_whitespace().collect::<Vec<_>>().join(" ").into());
                     w.set_draft(text.into());
                 }
             }
@@ -1702,7 +1721,10 @@ impl Controller {
                         return;
                     }
                     Err(_) => {
-                        c.ui(|w| w.set_status("Connecting…".into()));
+                        c.ui(|w| {
+                            w.set_status("Connecting…".into());
+                            w.set_connected(false);
+                        });
                         tokio::time::sleep(backoff).await;
                         backoff = (backoff * 2).min(Duration::from_secs(60));
                         continue;
@@ -1716,7 +1738,10 @@ impl Controller {
                 }
                 c.calls_online();
                 c.finish_move();
-                c.ui(|w| w.set_status("".into()));
+                c.ui(|w| {
+                    w.set_status("".into());
+                    w.set_connected(true);
+                });
                 let open = c.state.lock().unwrap().open.clone();
                 if let Some(open) = open {
                     let _ = conn.join(&open).await;
@@ -1733,6 +1758,7 @@ impl Controller {
                             Some(event) => c.handle(event).await,
                             None => {
                                 c.state.lock().unwrap().online = false;
+                                c.ui(|w| w.set_connected(false));
                                 break;
                             }
                         },

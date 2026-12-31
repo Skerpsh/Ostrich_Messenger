@@ -102,6 +102,7 @@ impl Controller {
                         .unwrap_or_default();
                     let username = me.username;
                     c.ui(move |w| {
+                        w.set_own_initial(crate::view::initial_of(&username).into());
                         w.set_username(username.into());
                         let a = w.global::<AccountForms>();
                         a.set_username_wait(wait.into());

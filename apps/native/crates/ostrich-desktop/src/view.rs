@@ -11,20 +11,46 @@ use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 pub use ostrich_core::show::{
     Me, attachments_label, chat_title, clock, date_time, decrypt, format_duration, format_size, group_info, is_image, is_voice, long_date,
-    millis_of, payload_of, preview, quote_text, short_time, summary,
+    millis_of, payload_of, quote_text, short_time, summary,
 };
 
 use crate::{ChatItem, FileItem, MessageItem, ReactionItem};
 
 /// `draft`: unsent text, shown in place of the last message.
+/// The letter of an avatar with no picture.
+pub fn initial_of(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
 pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
+    let title = chat_title(me, chat);
+    let (prefix, preview) = match draft {
+        Some(d) => (String::new(), d.split_whitespace().collect::<Vec<_>>().join(" ")),
+        None => ostrich_core::show::preview_parts(me, chat),
+    };
+    let own_id = me.in_chat(chat).id.to_owned();
+    let ticks = match &chat.last_message {
+        Some(last) if last.sender_id == own_id && last.kind != "system" && chat.kind != "saved" => {
+            let read = chat
+                .peer_last_read_at
+                .as_deref()
+                .and_then(ostrich_core::show::millis_of)
+                .zip(ostrich_core::show::millis_of(&last.created_at))
+                .is_some_and(|(read, sent)| read >= sent);
+            if read { "read" } else { "sent" }
+        }
+        _ => "",
+    };
     ChatItem {
         id: chat.id.clone().into(),
-        title: chat_title(me, chat).into(),
-        preview: draft
-            .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" "))
-            .unwrap_or_else(|| preview(me, chat))
-            .into(),
+        initial: initial_of(&title).into(),
+        title: title.into(),
+        prefix: prefix.into(),
+        preview: preview.into(),
+        ticks: ticks.into(),
         draft: draft.is_some(),
         mentioned: chat.unread_mentions > 0 && chat.unread_count > 0,
         avatar_id: chat.avatar_id.clone().unwrap_or_default().into(),
@@ -55,7 +81,13 @@ pub fn message_item(
     to_load: &mut Vec<Attachment>,
 ) -> MessageItem {
     let shown = ostrich_core::show::message(me, chat, m, read_up_to, status);
+    let entry = shown.entry.clone().unwrap_or_default();
     MessageItem {
+        entry_icon: crate::icons::glyph(&entry.icon).into(),
+        entry_title: entry.title.into(),
+        entry_detail: entry.detail.into(),
+        entry_note: entry.note.into(),
+        entry_missed: entry.missed,
         automatic: shown.automatic.into(),
         heir_title: shown.heir_title.into(),
         heir_id: shown.heir_id.into(),
@@ -77,6 +109,38 @@ pub fn message_item(
         editable: shown.editable,
         system: shown.system,
         look: shown.look,
+        // Set over the whole list (group_rows).
+        day: Default::default(),
+        joined_above: false,
+        joined_below: false,
+    }
+}
+
+/// Bubbles of one sender within five minutes are drawn together, and a new
+/// day gets its label (features/chat/chat-rows.ts).
+pub fn group_rows(messages: &[&Message], items: &mut [MessageItem]) {
+    const GROUP_GAP_MS: u64 = 5 * 60 * 1000;
+    for i in 0..messages.len().min(items.len()) {
+        let m = messages[i];
+        let prev = i.checked_sub(1).map(|p| messages[p]);
+        let new_day = prev.is_none_or(|p| ostrich_core::show::local_day(&p.created_at) != ostrich_core::show::local_day(&m.created_at));
+        if new_day {
+            items[i].day = ostrich_core::show::day_label(&m.created_at).into();
+        }
+        let joined = !new_day
+            && prev.is_some_and(|p| {
+                p.kind != "system"
+                    && m.kind != "system"
+                    && p.sender_id == m.sender_id
+                    && millis_of(&m.created_at)
+                        .unwrap_or(0)
+                        .saturating_sub(millis_of(&p.created_at).unwrap_or(0))
+                        < GROUP_GAP_MS
+            });
+        if joined {
+            items[i].joined_above = true;
+            items[i - 1].joined_below = true;
+        }
     }
 }
 

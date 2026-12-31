@@ -114,6 +114,74 @@ pub fn millis_of(rfc3339: &str) -> Option<u64> {
     u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Over a day's messages: "Today", "Yesterday", "31 December", "2 May 2025".
+pub fn day_label(rfc3339: &str) -> String {
+    let Some(t) = local_time(rfc3339) else { return String::new() };
+    let today = crate::when::now_local().date();
+    if t.date() == today {
+        return "Today".to_owned();
+    }
+    if today.previous_day() == Some(t.date()) {
+        return "Yesterday".to_owned();
+    }
+    let day_month = format!("{} {}", t.day(), MONTHS[usize::from(u8::from(t.month())) - 1]);
+    if t.year() == today.year() {
+        day_month
+    } else {
+        format!("{day_month} {}", t.year())
+    }
+}
+
+/// "last seen today at 09:09" (formatPresence in the web app's ui/format.ts).
+pub fn last_seen(rfc3339: Option<&str>) -> String {
+    let Some(at) = rfc3339 else {
+        return "last seen recently".to_owned();
+    };
+    let (Some(t), Some(ms)) = (local_time(at), millis_of(at)) else {
+        return "last seen recently".to_owned();
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let minutes = now_ms.saturating_sub(ms) / 60_000;
+    if minutes < 1 {
+        return "last seen just now".to_owned();
+    }
+    if minutes < 60 {
+        return format!("last seen {minutes} min ago");
+    }
+    let time = format!("{:02}:{:02}", t.hour(), t.minute());
+    let today = crate::when::now_local().date();
+    if t.date() == today {
+        format!("last seen today at {time}")
+    } else if today.previous_day() == Some(t.date()) {
+        format!("last seen yesterday at {time}")
+    } else {
+        format!("last seen {} at {time}", short_time(at))
+    }
+}
+
+/// The local day of a time, to see where a new day starts.
+pub fn local_day(rfc3339: &str) -> Option<time::Date> {
+    local_time(rfc3339).map(|t| t.date())
+}
+
 /// "23.10 14:05": a moment that may be another day.
 pub fn date_time(rfc3339: &str) -> String {
     local_time(rfc3339)
@@ -173,6 +241,34 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
     format!("{prefix}{}", summary(me, chat, last))
 }
 
+/// The chats list's line as the web app shows it: who wrote ("You: ",
+/// "@anna: " in a group, "anna: " in a room, nothing in Saved or for a
+/// system message) and the message in one line.
+pub fn preview_parts(me: &Me, chat: &Chat) -> (String, String) {
+    let me = &me.in_chat(chat);
+    let Some(last) = &chat.last_message else {
+        return (String::new(), String::new());
+    };
+    if last.kind == "system" {
+        return (
+            String::new(),
+            groups_api::system_text(&last.sender_id, &last.sender_username, &last.content, me.id),
+        );
+    }
+    let prefix = if chat.kind == "saved" {
+        String::new()
+    } else if last.sender_id == me.id {
+        "You: ".to_owned()
+    } else if chat.kind == "room" && !last.sender_username.is_empty() {
+        format!("{}: ", last.sender_username)
+    } else if chat.keyed() && !last.sender_username.is_empty() {
+        format!("@{}: ", last.sender_username)
+    } else {
+        String::new()
+    };
+    (prefix, summary(me, chat, last))
+}
+
 /// A message in one line: its text, or what it holds.
 pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
     let me = &me.in_chat(chat);
@@ -180,6 +276,15 @@ pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
             let p = me.letter(&last.id, payload::decode_payload(&plain));
+            // The list says only what it is (features/chats/preview.ts).
+            if let Some(letter) = &p.sealed {
+                return if letter.surprise {
+                    "🎁 Surprise letter"
+                } else {
+                    "🔒 Sealed letter"
+                }
+                .to_owned();
+            }
             let (text, files) = describe(&p, own);
             let text = crate::markup::plain(&text);
             let shown = if !text.trim().is_empty() {
@@ -336,6 +441,118 @@ pub struct Shown {
     pub quote_sender: String,
     pub quote_text: String,
     pub reactions: Vec<ReactionCount>,
+    /// A call or a sealed letter not opened yet, drawn as a card.
+    pub entry: Option<Entry>,
+}
+
+/// A call or an unopened letter in a bubble: an icon, a title and up to two
+/// lines (the web app's CallEntryView and SealedEnvelope).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Entry {
+    /// An Ionicons name.
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    pub note: String,
+    /// A missed or declined call.
+    pub missed: bool,
+}
+
+/// The card of a call or of a letter not opened yet.
+pub fn entry_of(p: &Payload, own: bool) -> Option<Entry> {
+    if let Some(call) = &p.call {
+        let kind = if call.video { "video call" } else { "call" };
+        let (title, detail, missed) = match (&call.outcome, own) {
+            (CallOutcome::Answered(ms), _) => (
+                format!("{} {kind}", if own { "Outgoing" } else { "Incoming" }),
+                format!("{}:{:02}", ms / 60_000, ms / 1000 % 60),
+                false,
+            ),
+            (CallOutcome::Declined, true) => ("Declined".to_owned(), String::new(), true),
+            (CallOutcome::Declined, false) => (format!("Declined {kind}"), String::new(), true),
+            (CallOutcome::Missed, true) => ("No answer".to_owned(), String::new(), true),
+            (CallOutcome::Missed, false) => (format!("Missed {kind}"), String::new(), true),
+        };
+        let icon = match (call.video, missed) {
+            (true, true) => "videocam-outline",
+            (true, false) => "videocam",
+            (false, true) => "call-outline",
+            (false, false) => "call",
+        };
+        return Some(Entry {
+            icon: icon.to_owned(),
+            title,
+            detail,
+            note: String::new(),
+            missed,
+        });
+    }
+    let letter = p.sealed.as_ref()?;
+    let opens = crate::sealed::opening_time(letter.round);
+    let at = time::OffsetDateTime::from(opens)
+        .format(&Rfc3339)
+        .ok()
+        .and_then(|t| local_time(&t))
+        .map(|t| {
+            format!(
+                "{:02}.{:02}.{} at {:02}:{:02}",
+                t.day(),
+                u8::from(t.month()),
+                t.year(),
+                t.hour(),
+                t.minute()
+            )
+        })
+        .unwrap_or_default();
+    let left = opens.duration_since(std::time::SystemTime::now()).map(|d| d.as_secs()).unwrap_or(0);
+    Some(Entry {
+        icon: if letter.surprise { "gift" } else { "mail" }.to_owned(),
+        title: if letter.surprise { "Surprise letter" } else { "Sealed letter" }.to_owned(),
+        detail: at,
+        note: if left > 0 {
+            format!("Opens {}", countdown(left))
+        } else {
+            "Opening…".to_owned()
+        },
+        missed: false,
+    })
+}
+
+/// "in 2 years 3 months", "in 5 days 4 h", "in 3 h 12 min", "in 45 s".
+pub fn countdown(s: u64) -> String {
+    let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let days = s / 86_400;
+    if days >= 365 {
+        let months = days % 365 / 30;
+        let rest = if months > 0 {
+            format!(" {}", plural(months, "month", "months"))
+        } else {
+            String::new()
+        };
+        return format!("in {}{rest}", plural(days / 365, "year", "years"));
+    }
+    if days >= 30 {
+        let rest = if !days.is_multiple_of(30) {
+            format!(" {} d", days % 30)
+        } else {
+            String::new()
+        };
+        return format!("in {}{rest}", plural(days / 30, "month", "months"));
+    }
+    let hours = s % 86_400 / 3600;
+    let minutes = s % 3600 / 60;
+    if days > 0 {
+        let rest = if hours > 0 { format!(" {hours} h") } else { String::new() };
+        return format!("in {}{rest}", plural(days, "day", "days"));
+    }
+    if hours > 0 {
+        return format!("in {hours} h {minutes} min");
+    }
+    if minutes > 0 {
+        format!("in {minutes} min {} s", s % 60)
+    } else {
+        format!("in {s} s")
+    }
 }
 
 /// `read_up_to`: the other side has read up to then; `status`: the
@@ -373,6 +590,7 @@ pub fn message(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, stat
                 }
                 heir = p.heir.clone();
                 shown.look = p.look.is_some();
+                shown.entry = entry_of(&p, own);
                 if crypto::is_legacy_message(&m.content) {
                     shown.warning = "Older encryption: the server could have moved this message".into();
                 }
@@ -432,4 +650,20 @@ pub fn message(me: &Me, chat: &Chat, m: &Message, read_up_to: Option<&str>, stat
     };
     shown.reactions = reactions(&m.reactions, me.id);
     shown
+}
+
+#[cfg(test)]
+mod countdown_tests {
+    use super::countdown;
+
+    #[test]
+    fn says_what_is_left_like_the_web_app() {
+        assert_eq!(countdown(45), "in 45 s");
+        assert_eq!(countdown(125), "in 2 min 5 s");
+        assert_eq!(countdown(3 * 3600 + 12 * 60), "in 3 h 12 min");
+        assert_eq!(countdown(5 * 86_400 + 4 * 3600), "in 5 days 4 h");
+        assert_eq!(countdown(86_400), "in 1 day");
+        assert_eq!(countdown(65 * 86_400), "in 2 months 5 d");
+        assert_eq!(countdown(800 * 86_400), "in 2 years 2 months");
+    }
 }

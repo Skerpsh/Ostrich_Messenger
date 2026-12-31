@@ -8,6 +8,7 @@ mod app;
 mod camera;
 mod emoji;
 mod fonts;
+mod icons;
 mod instance;
 mod legacy;
 mod rich;
@@ -60,6 +61,9 @@ fn main() -> Result<(), slint::PlatformError> {
             .select()?;
     }
     let window = AppWindow::new()?;
+    if let Some(family) = fonts::emoji_family() {
+        window.global::<Theme>().set_emoji_font(family.into());
+    }
     if app::trial() {
         window.set_app_title("Ostrich (trial)".into());
     }

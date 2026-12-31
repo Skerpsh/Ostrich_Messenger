@@ -31,6 +31,17 @@ pub fn preferred_fonts() -> Vec<PathBuf> {
     ui.into_iter().chain(emoji).collect()
 }
 
+/// The name of the system's emoji family, for text that is only emoji
+/// (reactions): some interface fonts draw a few of them in black and white.
+pub fn emoji_family() -> Option<String> {
+    let mut fonts = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: true,
+    });
+    let emoji = fonts.generic_families(GenericFamily::Emoji).next()?;
+    fonts.family_name(emoji).map(str::to_owned)
+}
+
 fn files(fonts: &mut Collection, family: FamilyId) -> Vec<PathBuf> {
     let Some(info) = fonts.family(family) else { return Vec::new() };
     let mut paths: Vec<PathBuf> = Vec::new();
