@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
@@ -201,22 +202,47 @@ pub fn parse_event(text: &str) -> Option<Event> {
     })
 }
 
+/// A connection to the server: straight, or through Tor's SOCKS port.
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
 pub struct Connection {
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ws: WebSocketStream<MaybeTlsStream<Box<dyn Io>>>,
     /// The server's clock minus this device's, in ms, from its greeting:
     /// what both sides of a call compare must not depend on their clocks.
     server_offset_ms: i64,
+}
+
+/// A TCP connection to HOST:PORT: straight, or through the SOCKS proxy (Tor
+/// in Tor mode), which is given the name to look up, never an address
+/// looked up here.
+async fn connect_stream(proxy: Option<&str>, host: &str, port: u16) -> Result<Box<dyn Io>> {
+    let failed = |e: &dyn std::fmt::Display| ApiError::Network(format!("websocket connection failed: {e}"));
+    match proxy {
+        Some(proxy) => {
+            let (proxy_host, proxy_port) =
+                crate::tor::socks_address(proxy).ok_or_else(|| ApiError::Invalid(format!("not a SOCKS proxy: {proxy}")))?;
+            let socks = TcpStream::connect((proxy_host.as_str(), proxy_port))
+                .await
+                .map_err(|e| ApiError::Network(format!("Tor is not running ({proxy_host}:{proxy_port}: {e})")))?;
+            let _ = socks.set_nodelay(true);
+            let stream = tokio_socks::tcp::Socks5Stream::connect_with_socket(socks, (host, port))
+                .await
+                .map_err(|e| failed(&e))?;
+            Ok(Box::new(stream))
+        }
+        None => {
+            let stream = TcpStream::connect((host, port)).await.map_err(|e| failed(&e))?;
+            let _ = stream.set_nodelay(true);
+            Ok(Box::new(stream))
+        }
+    }
 }
 
 impl Connection {
     /// Opens the session's websocket and waits for the server's greeting.
     /// The token goes in a header, not the URL, so it stays out of proxy logs.
     pub async fn open(client: &Client) -> Result<Self> {
-        if client.config().proxy.is_some() {
-            // Through Tor the websocket must use the same proxy; until that is
-            // in place, refuse rather than connect around it.
-            return Err(ApiError::Network("the websocket does not go through a proxy yet".into()));
-        }
         let token = client.token().ok_or(ApiError::SessionExpired)?;
         let mut request = client
             .websocket_url()?
@@ -238,16 +264,27 @@ impl Connection {
             .max_message_size(Some(READ_LIMIT))
             .max_frame_size(Some(READ_LIMIT));
 
-        let (ws, _) = tokio::time::timeout(
-            HANDSHAKE_TIMEOUT,
-            tokio_tungstenite::connect_async_with_config(request, Some(config), false),
-        )
+        let (host, port) = {
+            let uri = request.uri();
+            let host = uri
+                .host()
+                .ok_or_else(|| ApiError::Invalid("the server's address has no host".into()))?;
+            let tls = uri.scheme_str() == Some("wss");
+            let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+            (host, uri.port_u16().unwrap_or(if tls { 443 } else { 80 }))
+        };
+        let proxy = client.config().proxy.clone();
+        let (ws, _) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async move {
+            let stream = connect_stream(proxy.as_deref(), &host, port).await?;
+            tokio_tungstenite::client_async_tls_with_config(request, stream, Some(config), None)
+                .await
+                .map_err(|e| match e {
+                    tungstenite::Error::Http(resp) if resp.status() == 401 => ApiError::SessionExpired,
+                    e => ApiError::Network(format!("websocket connection failed: {e}")),
+                })
+        })
         .await
-        .map_err(|_| ApiError::Network("the websocket did not answer".into()))?
-        .map_err(|e| match e {
-            tungstenite::Error::Http(resp) if resp.status() == 401 => ApiError::SessionExpired,
-            e => ApiError::Network(format!("websocket connection failed: {e}")),
-        })?;
+        .map_err(|_| ApiError::Network("the websocket did not answer".into()))??;
         let mut conn = Self { ws, server_offset_ms: 0 };
 
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.next_text()).await {

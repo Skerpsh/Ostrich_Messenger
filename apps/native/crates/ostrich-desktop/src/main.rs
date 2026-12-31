@@ -14,6 +14,7 @@ mod rich;
 mod rtc;
 mod secrets;
 mod tones;
+mod tor;
 mod update;
 mod view;
 mod voice;
@@ -46,6 +47,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .enable_all()
         .build()
         .expect("the runtime starts");
+    // Before anything connects.
+    tor::start(&app::data_dir(), &runtime);
     // Slint's own software renderer unless SLINT_BACKEND says otherwise
     // (winit-femtovg for OpenGL): measured in docs/native-clients.md, it
     // starts faster and takes far less memory than loading a GL driver, and
@@ -87,5 +90,6 @@ fn main() -> Result<(), slint::PlatformError> {
     let result = slint::run_event_loop_until_quit();
     instance::quitting();
     updater.finish();
+    tor::restart();
     result
 }

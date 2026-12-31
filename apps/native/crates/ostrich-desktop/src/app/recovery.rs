@@ -6,14 +6,14 @@
 use ostrich_core::fake::{FakePerson, FakeRecovery};
 use std::time::Duration;
 
-use ostrich_core::api::{ApiError, Client, ClientConfig};
+use ostrich_core::api::{ApiError, Client};
 use ostrich_core::crypto;
 use ostrich_core::recovery::recovery_code;
 use ostrich_core::recovery_api::{self, Guarding, NewRecoveryRequest, RecoveryStatus};
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use super::{CLIENT_NAME, Controller, error_text};
+use super::{Controller, client_config, error_text};
 use crate::{ChatChoice, FriendItem, Recovery, RequestItem, view};
 
 const POLL: Duration = Duration::from_secs(5);
@@ -322,7 +322,7 @@ impl Controller {
     }
 
     fn anon(&self) -> Result<Client, String> {
-        Client::new(ClientConfig::new(&self.server, CLIENT_NAME)).map_err(|e| error_text(&e))
+        Client::new(client_config(&self.server)).map_err(|e| error_text(&e))
     }
 
     fn ask_guardians(&self, username: String, password: String) {

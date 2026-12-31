@@ -81,12 +81,17 @@ mod net {
         Mismatch,
     }
 
-    pub fn client(user_agent: &str) -> reqwest::Client {
-        reqwest::Client::builder()
+    /// The client for GitHub's releases; `proxy`: Tor's in Tor mode (see
+    /// [`crate::tor`]). None if the proxy is not one reqwest can use, so
+    /// that nothing goes around it.
+    pub fn client(user_agent: &str, proxy: Option<&str>) -> Option<reqwest::Client> {
+        let mut builder = reqwest::Client::builder()
             .user_agent(user_agent)
-            .connect_timeout(Duration::from_secs(20))
-            .build()
-            .unwrap_or_default()
+            .connect_timeout(Duration::from_secs(20));
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy).ok()?);
+        }
+        builder.build().ok()
     }
 
     /// The tag of the latest release ("v1.6.0").

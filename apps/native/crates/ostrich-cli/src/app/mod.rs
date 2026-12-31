@@ -255,7 +255,9 @@ pub struct App {
 }
 
 pub fn client(token: Option<&str>) -> Client {
-    let client = Client::new(ClientConfig::new(server::url(), "cli")).expect("the HTTP client starts");
+    let mut config = ClientConfig::new(server::url(), "cli");
+    config.proxy = server::proxy().map(str::to_owned);
+    let client = Client::new(config).expect("the HTTP client starts");
     match token {
         Some(t) => client.with_token(t),
         None => client,

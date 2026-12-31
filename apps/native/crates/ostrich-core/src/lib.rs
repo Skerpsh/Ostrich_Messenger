@@ -42,6 +42,8 @@ pub mod server_view;
 #[cfg(all(feature = "net", feature = "sealed"))]
 pub mod show;
 pub mod store;
+#[cfg(feature = "net")]
+pub mod tor;
 pub mod when;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

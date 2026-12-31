@@ -23,6 +23,28 @@ pub fn url() -> &'static str {
     })
 }
 
+/// Tor mode (docs/tor.md): OSTRICH_TOR=1 sends everything (the server, the
+/// websocket, files, the update check) through the Tor service on this
+/// computer, OSTRICH_TOR=HOST:PORT through another SOCKS port, such as Tor
+/// Browser's 127.0.0.1:9150. Tor also looks up the names, so nothing
+/// reaches the network around it; with Tor not running, nothing connects.
+/// With OSTRICH_SERVER set to the server's onion address the traffic never
+/// leaves Tor. The proxy for reqwest ("socks5h://..."), or why the setting
+/// is wrong.
+pub fn tor_proxy() -> Result<Option<&'static str>, &'static str> {
+    static PROXY: OnceLock<Result<Option<String>, String>> = OnceLock::new();
+    match PROXY.get_or_init(|| ostrich_core::tor::proxy_from_setting(&std::env::var("OSTRICH_TOR").unwrap_or_default())) {
+        Ok(proxy) => Ok(proxy.as_deref()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The proxy every connection goes through: Tor's in Tor mode. main()
+/// refuses a wrong OSTRICH_TOR before anything connects.
+pub fn proxy() -> Option<&'static str> {
+    tor_proxy().ok().flatten()
+}
+
 /// The server's name for what is saved on this computer.
 pub fn identity() -> &'static str {
     if url() == DEFAULT_SERVER { PREVIOUS_DEFAULT_SERVER } else { url() }

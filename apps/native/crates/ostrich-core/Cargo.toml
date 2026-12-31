@@ -32,6 +32,7 @@ tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"], opt
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 url = { version = "2", optional = true }
+tokio-socks = { version = "0.5", optional = true }
 
 # Sealed letters (time-locked with drand), the "sealed" feature.
 tlock_age = { version = "0.0.10", features = ["armor"], optional = true }
@@ -39,7 +40,7 @@ tlock_age = { version = "0.0.10", features = ["armor"], optional = true }
 [features]
 default = ["net", "sealed"]
 sealed = ["dep:tlock_age"]
-net = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:url"]
+net = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:url", "dep:tokio-socks"]
 
 [dev-dependencies]
 hex = "0.4"
