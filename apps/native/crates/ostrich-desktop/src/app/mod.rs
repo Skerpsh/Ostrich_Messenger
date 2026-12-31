@@ -9,6 +9,7 @@ mod drafts;
 mod files;
 mod groups;
 mod letters;
+mod looks;
 mod picker;
 mod recovery;
 mod rooms;
@@ -128,6 +129,8 @@ struct State {
     came_back: u8,
     banner_closed: String,
     left: Option<disappear::LeftDraft>,
+    /// The accent and wallpapers.
+    look: looks::Kept,
     left_targets: Vec<String>,
     /// Profile pictures being fetched or fetched.
     avatars_asked: HashSet<String>,
@@ -288,6 +291,7 @@ impl Controller {
         self.wire_rooms(w);
         self.wire_emoji(w);
         self.wire_avatars(w);
+        self.wire_looks(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -460,6 +464,7 @@ impl Controller {
         self.state.lock().unwrap().known = self.load_known(&acc.user_id);
         self.load_drafts(&acc.user_id);
         self.load_letters(&acc.user_id);
+        self.load_looks(&acc.user_id);
         // The chats as last seen, until the server answers (or without network).
         let cached = self.cached_chats();
         let shown = {
@@ -552,6 +557,9 @@ impl Controller {
         self.stop_realtime();
         self.stop_audio();
         *self.state.lock().unwrap() = State::default();
+        // Nothing chosen here stays, the look neither.
+        self.state.lock().unwrap().look = looks::Kept::wiped();
+        self.apply_look();
         self.forget_pictures();
         self.render_picked();
         self.secrets.remove("session");
@@ -583,10 +591,13 @@ impl Controller {
         self.forget_cache();
         if let Some(acc) = &acc {
             self.forget_letters(&acc.user_id);
+            self.forget_looks(&acc.user_id);
         }
         self.stop_realtime();
         self.stop_audio();
         *self.state.lock().unwrap() = State::default();
+        self.load_device_look();
+        self.apply_look();
         self.forget_pictures();
         self.render_picked();
         self.secrets.remove("session");
@@ -610,6 +621,7 @@ impl Controller {
         let dark = !w.global::<Theme>().get_dark();
         set_dark(&w, dark);
         let _ = self.store.write(THEME_KEY, if dark { b"dark" } else { b"light" });
+        self.apply_look_now(&w);
     }
 
     // --- chats ---
@@ -753,6 +765,7 @@ impl Controller {
         }
         self.render_chats();
         self.render_header();
+        self.apply_look();
         let is_group = self.state.lock().unwrap().open_chat().is_some_and(|c| c.kind == "group");
         if is_group {
             self.check_group(&id);
@@ -820,6 +833,7 @@ impl Controller {
             w.set_selected_chat("".into());
             w.set_messages(ModelRc::default());
         });
+        self.apply_look();
     }
 
     async fn mark_read(&self, chat_id: &str) {
@@ -949,6 +963,7 @@ impl Controller {
     }
 
     fn render_messages(&self, scroll: bool) {
+        self.record_looks();
         self.cache_open_chat_soon();
         self.open_letters();
         // Built on the window's thread: the rows hold pictures and models.
@@ -1141,7 +1156,9 @@ impl Controller {
             None => (payload.clone(), None),
         };
         let plain = payload::encode_payload(&sent);
-        let attachments: Vec<String> = payload.attachments.iter().map(|a| a.id.clone()).collect();
+        // A look's photo is the message's file too.
+        let look_photo = payload.look.as_ref().and_then(|l| l.photo.as_ref());
+        let attachments: Vec<String> = payload.attachments.iter().chain(look_photo).map(|a| a.id.clone()).collect();
         let content = match self.encrypt_for(&chat, &id, &plain) {
             Ok(c) => c,
             Err(e) => return self.ui(move |w| w.set_status(e.into())),
@@ -1269,6 +1286,10 @@ impl Controller {
                 .filter(|_| s.open.is_some())
         };
         match action.as_str() {
+            "look" => {
+                drop(text);
+                self.show_look();
+            }
             "Edit" => {
                 // The text as written, without the lines the bubble adds.
                 let text = {

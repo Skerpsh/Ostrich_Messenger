@@ -220,6 +220,7 @@ pub fn message_item(
     let mut rows = Vec::new();
     let mut forwarded = String::new();
     let mut heir = String::new();
+    let mut look = false;
     let (text, files_line, warning) = if system {
         let mut text = groups_api::system_text(&m.sender_id, &m.sender_username, &m.content, me.id);
         let unsigned = me.signed.get(&chat.id).is_some_and(|g| g.system_unsigned(&m.content));
@@ -249,6 +250,7 @@ pub fn message_item(
                     forwarded = format!("Forwarded from @{}", p.forwarded_from);
                 }
                 heir = p.heir.clone();
+                look = p.look.is_some();
                 let legacy = if crypto::is_legacy_message(&m.content) {
                     "Older encryption: the server could have moved this message"
                 } else {
@@ -331,6 +333,7 @@ pub fn message_item(
         reactions: ModelRc::new(VecModel::from(reaction_items(&m.reactions, me.id))),
         editable,
         system,
+        look,
     }
 }
 
