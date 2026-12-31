@@ -11,7 +11,7 @@ const PUBLIC_API_URL = (
 // The server's Tor onion service (docs/tor.md), e.g.
 // http://<56 characters>.onion; empty while it has none. Override with
 // EXPO_PUBLIC_ONION_URL. Builds for another server have none unless given.
-const DEFAULT_ONION_URL = "";
+const DEFAULT_ONION_URL = "http://gerdzt7dsnb52f7rbskkmrhioersm4mqexwuk6xkfkkff7qxafdhohqd.onion";
 
 export const ONION_URL = (
   process.env.EXPO_PUBLIC_ONION_URL || (process.env.EXPO_PUBLIC_API_URL ? "" : DEFAULT_ONION_URL)

@@ -98,6 +98,7 @@
 | 🍎 **macOS** | Terminal: [Apple silicon](https://github.com/Skerpsh/Ostrich_Messenger/releases/latest), [Intel](https://github.com/Skerpsh/Ostrich_Messenger/releases/latest) |
 | 📱 **iOS** | Coming to the App Store |
 | 🌐 **Web** | [ostrich-messenger.online](https://ostrich-messenger.online): nothing to install, and installable as an app from the browser |
+| 🧅 **Tor** | `http://gerdzt7dsnb52f7rbskkmrhioersm4mqexwuk6xkfkkff7qxafdhohqd.onion` in [Tor Browser](https://www.torproject.org/download/); the apps have a *Connect through Tor* switch ([how](docs/tor.md)) |
 
 Every file of every version: [releases](https://github.com/Skerpsh/Ostrich_Messenger/releases).
 
