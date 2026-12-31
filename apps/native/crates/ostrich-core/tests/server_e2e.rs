@@ -15,6 +15,20 @@ fn name(prefix: &str) -> String {
     format!("{prefix}{}", &crypto::new_message_id()[..8])
 }
 
+/// A new account, waiting out the server's limit on sign-ups from one
+/// address (the tests together make more than it lets through a minute).
+async fn register(anon: &Client, prefix: &str, password: &str) -> ostrich_core::api::Session {
+    for _ in 0..3 {
+        match anon.register(&name(prefix), password).await {
+            Err(ostrich_core::api::ApiError::Server { status: 429, .. }) => {
+                tokio::time::sleep(std::time::Duration::from_secs(61)).await;
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("signing up was refused too often");
+}
+
 #[tokio::test]
 async fn two_accounts_talk_end_to_end() {
     let Some(server) = server() else {
@@ -25,8 +39,8 @@ async fn two_accounts_talk_end_to_end() {
 
     // Two new accounts; the second logs in again with its OstrichID, as on a
     // new device.
-    let alice = anon.register(&name("ann"), "correct horse battery").await.unwrap();
-    let bob_new = anon.register(&name("bob"), "correct horse battery").await.unwrap();
+    let alice = register(&anon, "ann", "correct horse battery").await;
+    let bob_new = register(&anon, "bob", "correct horse battery").await;
     let bob = anon
         .login(
             &bob_new.user.username,
@@ -249,7 +263,7 @@ async fn a_group_end_to_end() {
     let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
     let mut people = Vec::new();
     for prefix in ["own", "mem", "new"] {
-        let s = anon.register(&name(prefix), "correct horse battery").await.unwrap();
+        let s = register(&anon, prefix, "correct horse battery").await;
         let c = anon.clone().with_token(&s.token);
         c.set_signing_key(&s.private_key).await.unwrap();
         people.push((s, c));
@@ -369,11 +383,11 @@ async fn recovery_through_friends() {
     };
     let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
     let password = "correct horse battery";
-    let owner = anon.register(&name("own"), password).await.unwrap();
+    let owner = register(&anon, "own", password).await;
     let o = anon.clone().with_token(&owner.token);
     let mut guardians = Vec::new();
     for _ in 0..2 {
-        let g = anon.register(&name("grd"), password).await.unwrap();
+        let g = register(&anon, "grd", password).await;
         o.create_chat(&g.user.username).await.unwrap();
         guardians.push(g);
     }
@@ -458,8 +472,8 @@ async fn if_i_disappear() {
     };
     let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
     let password = "correct horse battery";
-    let owner = anon.register(&name("gone"), password).await.unwrap();
-    let friend = anon.register(&name("heir"), password).await.unwrap();
+    let owner = register(&anon, "gone", password).await;
+    let friend = register(&anon, "heir", password).await;
     let o = anon.clone().with_token(&owner.token);
     let f = anon.clone().with_token(&friend.token);
     o.create_chat(&friend.user.username).await.unwrap();
@@ -548,8 +562,8 @@ async fn anonymous_rooms() {
     };
     let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
     let password = "correct horse battery";
-    let ann = anon.register(&name("rma"), password).await.unwrap();
-    let bob = anon.register(&name("rmb"), password).await.unwrap();
+    let ann = register(&anon, "rma", password).await;
+    let bob = register(&anon, "rmb", password).await;
     let a = anon.clone().with_token(&ann.token);
     let b = anon.clone().with_token(&bob.token);
 
@@ -620,8 +634,8 @@ async fn profile_pictures() {
     };
     let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
     let password = "correct horse battery";
-    let ann = anon.register(&name("ava"), password).await.unwrap();
-    let bob = anon.register(&name("avb"), password).await.unwrap();
+    let ann = register(&anon, "ava", password).await;
+    let bob = register(&anon, "avb", password).await;
     let a = anon.clone().with_token(&ann.token);
     let b = anon.clone().with_token(&bob.token);
     b.create_chat(&ann.user.username).await.unwrap();
