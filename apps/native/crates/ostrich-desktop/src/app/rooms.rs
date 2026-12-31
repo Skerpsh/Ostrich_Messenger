@@ -50,6 +50,11 @@ impl Controller {
                             }
                             .into(),
                             count: format!("{}/{}", r.member_count, r.capacity).into(),
+                            fill: if r.capacity > 0 {
+                                r.member_count as f32 / r.capacity as f32
+                            } else {
+                                0.0
+                            },
                             joined: r.joined,
                             full: r.full(),
                         })
@@ -139,6 +144,7 @@ impl Controller {
                             role: "member".into(),
                             me: m.user.id == me,
                             online: m.online,
+                            initial: crate::view::initial_of(&m.user.username).into(),
                         })
                         .collect();
                     c.ui(move |w| w.global::<Groups>().set_members(ModelRc::new(VecModel::from(items))));

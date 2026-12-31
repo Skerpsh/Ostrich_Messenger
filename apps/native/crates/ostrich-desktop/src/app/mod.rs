@@ -338,6 +338,8 @@ impl Controller {
         let c = self.clone();
         w.on_unlock(move || c.unlock());
         let c = self.clone();
+        w.on_forget_device(move || c.wipe());
+        let c = self.clone();
         w.on_open_chat(move |id| c.open_chat(id.to_string()));
         let c = self.clone();
         w.on_send(move || c.send());
@@ -660,18 +662,23 @@ impl Controller {
             }
             Ok(PinResult::Wipe) => self.wipe(),
             Ok(PinResult::Wrong { failures, wait_until }) => {
-                let wait = wait_until.saturating_sub(now_ms()) / 1000;
-                w.set_error(
-                    if wait > 0 {
-                        format!("Wrong PIN ({failures}). Wait {wait} s.")
-                    } else {
-                        format!("Wrong PIN ({failures})")
-                    }
-                    .into(),
-                );
+                // The web app's words (features/lock/lock-screen.tsx).
+                let wipes = self.lock().config().is_some_and(|c| c.wipe_after_tries);
+                let left = ostrich_core::lock::WIPE_AFTER.saturating_sub(failures);
+                let mut text = "Wrong PIN.".to_string();
+                if wipes && failures >= 5 {
+                    let what = if left == 1 { "PIN wipes" } else { "PINs wipe" };
+                    text += &format!(" {left} more wrong {what} Ostrich from this device.");
+                }
+                let wait = wait_until.saturating_sub(now_ms());
+                if wait > 0 {
+                    text += &format!(" Try again in {}.", wait_text(wait));
+                }
+                w.set_error(text.into());
             }
             Ok(PinResult::Wait { wait_until }) => {
-                w.set_error(format!("Wait {} s", wait_until.saturating_sub(now_ms()) / 1000).into());
+                let wait = wait_until.saturating_sub(now_ms());
+                w.set_error(format!("Wait {} before trying again", wait_text(wait)).into());
             }
             Err(e) => w.set_error(e.to_string().into()),
         }
@@ -941,7 +948,14 @@ impl Controller {
                 }
                 Err(e) => {
                     let text = error_text(&e);
-                    c.ui(move |w| w.set_status(text.into()));
+                    c.ui(move |w| {
+                        // On the "New chat" screen if it is open.
+                        if w.global::<Groups>().get_overlay() == "new-chat" {
+                            w.global::<Groups>().set_error(text.into());
+                        } else {
+                            w.set_status(text.into());
+                        }
+                    });
                 }
             }
         });
@@ -1985,4 +1999,15 @@ fn notify(title: String, body: String) {
             .body(&body)
             .show();
     });
+}
+
+/// A wait before the next PIN, as the web app writes it: "45 s" or "2:05".
+fn wait_text(ms: u64) -> String {
+    let seconds = ms.div_ceil(1000).max(1);
+    let minutes = seconds / 60;
+    if minutes > 0 {
+        format!("{minutes}:{:02}", seconds % 60)
+    } else {
+        format!("{seconds} s")
+    }
 }

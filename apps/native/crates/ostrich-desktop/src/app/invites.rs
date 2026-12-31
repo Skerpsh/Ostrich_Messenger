@@ -112,6 +112,7 @@ impl Controller {
         let items: Vec<MemberItem> = requests
             .into_iter()
             .map(|r| MemberItem {
+                initial: crate::view::initial_of(&r.user.username).into(),
                 id: r.user.id.into(),
                 name: r.user.username.into(),
                 role: "".into(),

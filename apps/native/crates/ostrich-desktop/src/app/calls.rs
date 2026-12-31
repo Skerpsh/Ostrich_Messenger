@@ -450,6 +450,8 @@ impl Session {
         }
         self.show();
         let mut second = tokio::time::interval(Duration::from_secs(1));
+        // The meters and the route under the name, four times a second.
+        let mut quarter = tokio::time::interval(Duration::from_millis(250));
         while self.phase != Phase::Ended {
             let due = self.next_due();
             tokio::select! {
@@ -464,11 +466,32 @@ impl Session {
                         self.show();
                     }
                 }
+                _ = quarter.tick() => self.show_quality().await,
             }
         }
         self.show();
         tokio::time::sleep(ENDED_SHOWN).await;
         self.c.call_over(&self.id);
+    }
+
+    async fn show_quality(&self) {
+        let live = matches!(self.phase, Phase::Active | Phase::Reconnecting);
+        let q = match (&self.conn, live) {
+            (Some(conn), true) => Some(conn.quality().await),
+            _ => None,
+        };
+        let muted = self.muted;
+        self.c.ui(move |w| {
+            let g = w.global::<CallUi>();
+            let Some(q) = q else {
+                g.set_quality(false);
+                return;
+            };
+            g.set_quality(true);
+            g.set_mic_bars(q.mic_level.map_or(-1, |l| if muted { 0 } else { rtc::bars(l) }));
+            g.set_peer_bars(q.peer_level.map_or(-1, rtc::bars));
+            g.set_route(q.route_text().into());
+        });
     }
 
     fn next_due(&self) -> Instant {
@@ -1036,12 +1059,14 @@ impl Session {
             Phase::Ended => self.end_text.clone(),
         };
         let peer = self.chat.username.clone();
+        let initial = crate::view::initial_of(&peer);
+        let avatar_id = self.chat.avatar_id.clone().unwrap_or_default();
         let (video, muted, peer_muted, camera) = (self.video, self.muted, self.peer_muted, self.camera.is_some());
         let peer_camera = self.peer_camera && self.has_remote && phase != Phase::Ended;
         let notice = self.notice.clone();
         let (handshake, mine, choices, heard, peer_heard) = match &self.handshake {
-            None => ("", String::new(), Vec::new(), "", ""),
-            Some(Handshake::Broken) => ("broken", String::new(), Vec::new(), "", ""),
+            None => ("", PhraseItem::default(), Vec::new(), "", ""),
+            Some(Handshake::Broken) => ("broken", PhraseItem::default(), Vec::new(), "", ""),
             Some(Handshake::Ready {
                 mine,
                 choices,
@@ -1053,8 +1078,11 @@ impl Session {
                     Some(true) => "right",
                     Some(false) => "wrong",
                 };
-                let mine = format!("{} {}", calls::phrase_emoji(*mine), calls::phrase_text(*mine));
-                let choices = choices.iter().map(|p| (calls::phrase_emoji(*p), calls::phrase_text(*p))).collect();
+                let mine = PhraseItem {
+                    emoji: emoji_pair(*mine).into(),
+                    text: calls::phrase_text(*mine).into(),
+                };
+                let choices = choices.iter().map(|p| (emoji_pair(*p), calls::phrase_text(*p))).collect();
                 ("ready", mine, choices, verdict(heard), verdict(peer_heard))
             }
         };
@@ -1070,7 +1098,9 @@ impl Session {
             g.set_peer_camera(peer_camera);
             g.set_notice(notice.into());
             g.set_handshake(handshake.into());
-            g.set_mine(mine.into());
+            g.set_mine(mine);
+            g.set_initial(initial.into());
+            g.set_avatar_id(avatar_id.into());
             let items: Vec<PhraseItem> = choices
                 .into_iter()
                 .map(|(emoji, text)| PhraseItem {
@@ -1087,6 +1117,12 @@ impl Session {
             }
         });
     }
+}
+
+/// A sentence's two emoji without the space between them: the emoji font's
+/// space is as wide as an emoji, the screen spaces them with letter-spacing.
+fn emoji_pair(p: Phrase) -> String {
+    calls::phrase_emoji(p).replace(' ', "")
 }
 
 /// The entry's text for clients that do not know call entries.

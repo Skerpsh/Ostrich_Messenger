@@ -177,7 +177,7 @@ impl Controller {
     }
 
     pub(super) fn render_group_panel(&self) {
-        let (name, members, can_manage) = {
+        let (name, members, can_manage, owner) = {
             let s = self.state.lock().unwrap();
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
             if chat.kind != "group" {
@@ -192,15 +192,18 @@ impl Controller {
                     role: m.role.clone().into(),
                     me: m.user.id == me.id,
                     online: m.online,
+                    initial: view::initial_of(&m.user.username).into(),
                 })
                 .collect();
-            (view::chat_title(&me, chat), members, chat.role == "owner" || chat.role == "admin")
+            let owner = chat.role == "owner";
+            (view::chat_title(&me, chat), members, owner || chat.role == "admin", owner)
         };
         self.ui(move |w| {
             let g = w.global::<Groups>();
             g.set_group_name(name.into());
             g.set_members(ModelRc::new(VecModel::from(members)));
             g.set_can_manage(can_manage);
+            g.set_owner(owner);
         });
     }
 

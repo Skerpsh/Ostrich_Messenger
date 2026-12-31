@@ -292,6 +292,13 @@ pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
                 }
                 .to_owned();
             }
+            // A call: the line it carries for every app ("📞 Call, 1:00"),
+            // which the web app's list shows too.
+            if p.call.is_some()
+                && let Some(line) = p.text.lines().next().filter(|l| !l.trim().is_empty())
+            {
+                return line.to_owned();
+            }
             let (text, files) = describe(&p, own);
             let text = crate::markup::plain(&text);
             let shown = if !text.trim().is_empty() {

@@ -52,6 +52,47 @@ fn factory() -> &'static PeerConnectionFactory {
     FACTORY.get_or_init(PeerConnectionFactory::default)
 }
 
+/// A call's audio as the call screen shows it under the name.
+#[derive(Debug, Default, Clone)]
+pub struct Quality {
+    /// "direct", or "relay" through the TURN server.
+    pub route: Option<&'static str>,
+    pub protocol: Option<&'static str>,
+    /// There and back, in ms.
+    pub round_trip: Option<u32>,
+    /// How long received audio waits before it plays, in ms.
+    pub buffer: Option<u32>,
+    /// Loudness, 0 to 1.
+    pub mic_level: Option<f64>,
+    pub peer_level: Option<f64>,
+}
+
+impl Quality {
+    /// What it says under the meters: "Direct · UDP · ping 12 ms · buffer 60 ms".
+    pub fn route_text(&self) -> String {
+        let parts = [
+            self.route.map(|r| {
+                if r == "relay" {
+                    "Through the Ostrich server".to_owned()
+                } else {
+                    "Direct".to_owned()
+                }
+            }),
+            self.protocol.map(str::to_uppercase),
+            self.round_trip.map(|t| format!("ping {t} ms")),
+            self.buffer.map(|b| format!("buffer {b} ms")),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// How many of a meter's five bars a loudness lights: from -60 dB
+/// (silence) to -10 dB (loud speech), as the apps' Meter.
+pub fn bars(level: f64) -> i32 {
+    let db = 20.0 * level.max(1e-6).log10();
+    (((db + 60.0) / 50.0).clamp(0.0, 1.0) * 5.0).round() as i32
+}
+
 pub struct Connection {
     pc: PeerConnection,
     mic: RtcAudioTrack,
@@ -222,6 +263,82 @@ impl Connection {
     pub fn fingerprints(&self) -> (Option<String>, Option<String>) {
         let of = |d: Option<SessionDescription>| d.and_then(|d| calls::fingerprint_of(&d.to_string()));
         (of(self.pc.current_local_description()), of(self.pc.current_remote_description()))
+    }
+
+    /// How loud each side is and how the audio goes, read from the
+    /// connection's statistics as the apps do (call-connection.ts stats()).
+    pub async fn quality(&self) -> Quality {
+        let mut q = Quality::default();
+        let Ok(report) = self.pc.get_stats().await else { return q };
+        let finite = |v: f64| v.is_finite().then_some(v);
+        let mut selected = None;
+        let mut round_trip = None;
+        for stat in &report {
+            if let libwebrtc::stats::RtcStats::Transport(t) = stat
+                && !t.transport.selected_candidate_pair_id.is_empty()
+            {
+                selected = Some(t.transport.selected_candidate_pair_id.clone());
+            }
+        }
+        let mut pair = None;
+        for stat in &report {
+            match stat {
+                libwebrtc::stats::RtcStats::CandidatePair(p) if Some(&p.rtc.id) == selected.as_ref() => pair = Some(p),
+                libwebrtc::stats::RtcStats::InboundRtp(r) if r.stream.kind == "audio" => {
+                    let emitted = r.inbound.jitter_buffer_emitted_count;
+                    if emitted > 0 {
+                        q.buffer = Some((r.inbound.jitter_buffer_delay / emitted as f64 * 1000.0).round() as u32);
+                    }
+                    q.peer_level = finite(r.inbound.audio_level);
+                }
+                libwebrtc::stats::RtcStats::MediaSource(m) if m.source.kind == "audio" => {
+                    q.mic_level = q.mic_level.or(finite(m.audio.audio_level));
+                }
+                libwebrtc::stats::RtcStats::RemoteInboundRtp(r) => {
+                    round_trip = round_trip.or(finite(r.remote_inbound.round_trip_time).filter(|t| *t > 0.0));
+                }
+                _ => {}
+            }
+        }
+        if let Some(pair) = pair {
+            let candidate = |id: &str| {
+                report.iter().find_map(|s| match s {
+                    libwebrtc::stats::RtcStats::LocalCandidate(c) if c.rtc.id == id => Some(&c.local_candidate),
+                    libwebrtc::stats::RtcStats::RemoteCandidate(c) if c.rtc.id == id => Some(&c.remote_candidate),
+                    _ => None,
+                })
+            };
+            let local = candidate(&pair.candidate_pair.local_candidate_id);
+            let remote = candidate(&pair.candidate_pair.remote_candidate_id);
+            let relay = |c: Option<&libwebrtc::stats::dictionaries::IceCandidateStats>| {
+                c.is_some_and(|c| c.candidate_type == Some(libwebrtc::stats::IceCandidateType::Relay))
+            };
+            let relayed = relay(local) || relay(remote);
+            let protocol = if relayed && relay(local) {
+                local.and_then(|c| c.relay_protocol).map(|p| match p {
+                    libwebrtc::stats::IceServerTransportProtocol::Udp => "udp",
+                    libwebrtc::stats::IceServerTransportProtocol::Tcp => "tcp",
+                    libwebrtc::stats::IceServerTransportProtocol::Tls => "tls",
+                })
+            } else {
+                local.map(|c| {
+                    if c.protocol == "tcp" {
+                        "tcp"
+                    } else if c.protocol == "udp" {
+                        "udp"
+                    } else {
+                        ""
+                    }
+                })
+            };
+            q.route = Some(if relayed { "relay" } else { "direct" });
+            q.protocol = protocol.filter(|p| *p == "udp" || *p == "tcp");
+            round_trip = finite(pair.candidate_pair.current_round_trip_time)
+                .filter(|t| *t > 0.0)
+                .or(round_trip);
+        }
+        q.round_trip = round_trip.map(|t| (t * 1000.0).round() as u32);
+        q
     }
 
     pub fn set_muted(&self, muted: bool) {

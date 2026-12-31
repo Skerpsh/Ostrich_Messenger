@@ -376,11 +376,15 @@ impl Controller {
         };
         let code = recovery_code(&saved.public_key).unwrap_or_default();
         let user = saved.request.username.clone();
+        let kept = when(&saved.request.expires_at);
         self.ui(move |w| {
             let r = w.global::<Recovery>();
             r.set_code(code.into());
             r.set_asking(user.into());
-            r.set_progress("".into());
+            r.set_kept_until(kept.into());
+            r.set_waited("".into());
+            r.set_over(false);
+            r.set_progress("…".into());
             r.set_ready(false);
             w.set_error("".into());
             w.set_screen("recover-wait".into());
@@ -392,32 +396,49 @@ impl Controller {
                 if c.state.lock().unwrap().recovery_round != round {
                     return;
                 }
-                let (text, ready, over) = match anon.recovery_progress(&saved.request.id, &saved.request.secret).await {
+                // As the web app's recover screen: the approvals, the day of
+                // waiting, or why it is over.
+                let (text, waited, ready, over) = match anon.recovery_progress(&saved.request.id, &saved.request.secret).await {
                     Ok(p) => match p.state.as_str() {
-                        "waiting" => (
-                            format!(
-                                "{} of {} guardians have approved. They can give your OstrichID back after {}.",
-                                p.approvals,
-                                p.threshold.unwrap_or(saved.request.threshold),
-                                when(&p.ready_at)
-                            ),
+                        "waiting" => {
+                            let future = ostrich_core::when::parse_local(&p.ready_at)
+                                .is_some_and(|t| t > time::OffsetDateTime::now_utc());
+                            (
+                                format!(
+                                    "{} of {} guardians have approved",
+                                    p.approvals,
+                                    p.threshold.unwrap_or(saved.request.threshold)
+                                ),
+                                if future {
+                                    format!("You can log in after {}", when(&p.ready_at))
+                                } else {
+                                    "The day of waiting is over".to_owned()
+                                },
+                                false,
+                                false,
+                            )
+                        }
+                        "ready" => (String::new(), String::new(), true, false),
+                        "completed" if saved.new_id.is_some() => (String::new(), String::new(), true, false),
+                        "cancelled" => (
+                            "This request was cancelled: from one of the account's devices, or by a newer request, or the guardians were changed.".to_owned(),
+                            String::new(),
                             false,
-                            false,
+                            true,
                         ),
-                        "ready" => ("Your guardians have given back your OstrichID.".to_owned(), true, false),
-                        "completed" if saved.new_id.is_some() => ("Finish logging in.".to_owned(), true, false),
-                        "cancelled" => ("The request was cancelled from a device of the account.".to_owned(), false, true),
-                        _ => ("The request is over. Start again to ask once more.".to_owned(), false, true),
+                        "completed" => ("This request was already used.".to_owned(), String::new(), false, true),
+                        _ => ("This request has expired.".to_owned(), String::new(), false, true),
                     },
                     Err(ApiError::Server { status: 404, .. }) => {
-                        ("The request has expired. Start again to ask once more.".to_owned(), false, true)
+                        ("This request has expired.".to_owned(), String::new(), false, true)
                     }
-                    Err(ApiError::Network(_)) => ("Waiting for the network…".to_owned(), false, false),
-                    Err(e) => (error_text(&e), false, false),
+                    Err(ApiError::Network(_)) => ("…".to_owned(), String::new(), false, false),
+                    Err(e) => (error_text(&e), String::new(), false, false),
                 };
                 c.ui(move |w| {
                     let r = w.global::<Recovery>();
                     r.set_progress(text.into());
+                    r.set_waited(waited.into());
                     r.set_ready(ready);
                     r.set_over(over);
                 });
