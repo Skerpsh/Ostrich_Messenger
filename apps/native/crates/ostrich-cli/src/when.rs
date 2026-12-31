@@ -61,6 +61,18 @@ pub fn day_label(rfc3339: &str) -> String {
     }
 }
 
+/// "12.09.2026".
+pub fn date(rfc3339: &str) -> String {
+    parse_local(rfc3339)
+        .map(|t| format!("{:02}.{:02}.{}", t.day(), u8::from(t.month()), t.year()))
+        .unwrap_or_default()
+}
+
+/// Whether the time is still to come.
+pub fn is_future(rfc3339: &str) -> bool {
+    parse_local(rfc3339).is_some_and(|t| t > now_local())
+}
+
 /// The day a message is on, to tell days apart.
 pub fn day_of(rfc3339: &str) -> Option<time::Date> {
     parse_local(rfc3339).map(|t| t.date())

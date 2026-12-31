@@ -198,6 +198,7 @@ impl App {
             self.chat = Some(c);
             self.ws_send(Command::Join(chat.id.clone()));
         }
+        self.settings = None;
         self.focus = Pane::Chat;
         self.select_chat(Some(&chat.id));
         self.load_history(&chat.id, None);
