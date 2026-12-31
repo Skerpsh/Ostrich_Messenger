@@ -320,8 +320,10 @@ export global Talk {
     in property <string> replying-title;
     // The message being edited, in a line.
     in property <string> editing-text;
-    // Chats to forward to.
+    // Chats to forward to, and the words they are searched for.
     in property <[ChatChoice]> targets;
+    in-out property <string> target-search;
+    callback filter-targets(string);
     callback cancel-reply();
     callback forward-to(string);
     // The open chat's pinned message, and whether this account may pin.
@@ -1026,6 +1028,7 @@ component Input inherits Rectangle {
     in property <bool> enabled: true;
     callback accepted(string);
     callback edited(string);
+    forward-focus: input;
     // A label given where it is used names the field.
     accessible-role: groupbox;
     height: 44px;
@@ -3276,15 +3279,36 @@ component SafetyDialog inherits Dialog {
 }
 
 // Choosing the chat a message goes to.
+// features/chat/forward-picker.tsx: a chat to forward to, searched.
 component ForwardDialog inherits Dialog {
-    Heading { text: "Forward to"; }
-    ScrollView {
-        height: min(360px, Talk.targets.length * 40px);
+    card-width: 360px;
+    spacing: 10px;
+    Text {
+        text: "Forward to…";
+        color: Theme.text;
+        font-size: 17px;
+        font-weight: 700;
+    }
+    Input {
+        placeholder-text: "Search chats";
+        text <=> Talk.target-search;
+        edited(text) => { Talk.filter-targets(text); }
+        init => { self.focus(); }
+    }
+    if Talk.targets.length == 0: Text {
+        text: "No chats to forward to";
+        color: Theme.muted;
+        horizontal-alignment: center;
+        height: 48px;
+        vertical-alignment: center;
+    }
+    if Talk.targets.length > 0: ScrollView {
+        height: min(380px, Talk.targets.length * 50px);
         VerticalLayout {
             alignment: start;
             for target in Talk.targets: Rectangle {
-                height: 40px;
-                border-radius: 8px;
+                height: 50px;
+                border-radius: 10px;
                 background: touch.has-hover ? Theme.hover : transparent;
                 animate background { duration: 120ms; }
                 accessible-role: button;
@@ -3295,10 +3319,23 @@ component ForwardDialog inherits Dialog {
                     clicked => { Talk.forward-to(target.id); }
                 }
                 HorizontalLayout {
-                    padding-left: 10px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 12px;
+                    Avatar {
+                        y: (parent.height - self.height) / 2;
+                        size: 34px;
+                        name: target.initial;
+                        icon: target.icon;
+                        has-picture: target.avatar-id != "";
+                        picture: Avatars.image-of(target.avatar-id, Avatars.generation);
+                    }
                     Text {
+                        horizontal-stretch: 1;
                         text: target.title;
                         color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 600;
                         vertical-alignment: center;
                         overflow: elide;
                     }

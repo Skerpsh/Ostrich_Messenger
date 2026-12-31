@@ -123,6 +123,8 @@ struct State {
     /// The message the next one answers, and the one being forwarded.
     replying: Option<String>,
     forwarding: Vec<String>,
+    // The chats offered to forward to: id, title, initial, icon, avatar.
+    forward_targets: Vec<(String, String, String, String, String)>,
     // Messages chosen together (copy, forward or delete them at once).
     chosen: Vec<String>,
     /// Unsent text per chat, and a counter to save it once typing pauses.

@@ -17,6 +17,8 @@ impl Controller {
         let c = self.clone();
         t.on_forward_to(move |id| c.forward_to(id.to_string()));
         let c = self.clone();
+        t.on_filter_targets(move |words| c.filter_targets(&words));
+        let c = self.clone();
         t.on_unpin(move || c.pin(None));
         let c = self.clone();
         t.on_mention(move |name| c.complete_mention(name.to_string()));
@@ -238,28 +240,66 @@ impl Controller {
             let mut s = self.state.lock().unwrap();
             s.forwarding = ids;
             let Some(me) = s.me() else { return };
-            let targets: Vec<(String, String)> = s
+            // With what their avatars show (the chat list's items).
+            let targets: Vec<(String, String, String, String, String)> = s
                 .chats
                 .iter()
                 .filter(|c| c.kind != "room" && c.kind != "anon")
                 .filter(|c| filter.as_ref().is_none_or(|f| f.shows(&c.id)))
-                .map(|c| (c.id.clone(), view::chat_title(&me, c)))
+                .map(|c| {
+                    let item = view::chat_item(&me, c, None);
+                    let icon = crate::icons::chat_icon(&c.kind);
+                    (
+                        c.id.clone(),
+                        item.title.to_string(),
+                        item.initial.to_string(),
+                        icon.to_owned(),
+                        item.avatar_id.to_string(),
+                    )
+                })
                 .collect();
             targets
         };
+        self.state.lock().unwrap().forward_targets = targets.clone();
         self.ui(move |w| {
             let rows: Vec<ChatChoice> = targets
                 .into_iter()
-                .map(|(id, title)| ChatChoice {
+                .map(|(id, title, initial, icon, avatar_id)| ChatChoice {
                     id: id.into(),
                     title: title.into(),
                     picked: false,
-                    ..Default::default()
+                    initial: initial.into(),
+                    icon: icon.into(),
+                    avatar_id: avatar_id.into(),
                 })
                 .collect();
-            w.global::<Talk>().set_targets(ModelRc::new(VecModel::from(rows)));
+            let t = w.global::<Talk>();
+            t.set_targets(ModelRc::new(VecModel::from(rows)));
+            t.set_target_search("".into());
             w.global::<Groups>().set_overlay("forward".into());
         });
+    }
+
+    /// The chats to forward to whose names hold the words searched.
+    fn filter_targets(&self, words: &str) {
+        let words = words.trim().to_lowercase();
+        let rows: Vec<ChatChoice> = self
+            .state
+            .lock()
+            .unwrap()
+            .forward_targets
+            .iter()
+            .filter(|(_, title, ..)| words.is_empty() || title.to_lowercase().contains(&words))
+            .map(|(id, title, initial, icon, avatar_id)| ChatChoice {
+                id: id.into(),
+                title: title.into(),
+                picked: false,
+                initial: initial.into(),
+                icon: icon.into(),
+                avatar_id: avatar_id.into(),
+            })
+            .collect();
+        self.ui(move |w| w.global::<Talk>().set_targets(ModelRc::new(VecModel::from(rows))));
     }
 
     /// Sends the message again to another chat: its text and files (copied
