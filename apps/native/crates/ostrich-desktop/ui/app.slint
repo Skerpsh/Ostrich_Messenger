@@ -16,9 +16,14 @@ export global Theme {
     out property <color> text: dark ? #f5f5f5 : #111113;
     out property <color> text-soft: dark ? #cfcfd4 : #3a3a3f;
     out property <color> muted: dark ? #8e8e93 : #6e6e73;
-    out property <color> accent: dark ? #ff8a3d : #b84e08;
-    out property <color> on-accent: dark ? #1a0e04 : #ffffff;
-    out property <color> accent-soft: dark ? #ff8a3d24 : #b84e081f;
+    // The accent (Settings → Appearance), and the open chat's own one; set
+    // with the theme.
+    in-out property <color> accent: #ff8a3d;
+    in-out property <color> on-accent: #1a0e04;
+    out property <color> accent-soft: accent.with-alpha(dark ? 0.14 : 0.1);
+    in-out property <color> chat-accent: accent;
+    in-out property <color> chat-on-accent: on-accent;
+    out property <color> chat-accent-soft: chat-accent.with-alpha(dark ? 0.14 : 0.1);
     out property <color> danger: dark ? #ff6b6b : #c62828;
     out property <color> online: #4cd964;
 }
@@ -141,6 +146,60 @@ export struct MessageItem {
     // An OstrichID left in it, and over it what it is.
     heir-title: string,
     heir-id: string,
+    // Sets the chat's look for everyone.
+    look: bool,
+}
+
+export struct AccentChip {
+    id: string,
+    name: string,
+    color: color,
+}
+
+export struct PatternChip {
+    id: string,
+    name: string,
+}
+
+// The accent and the wallpaper: what the open chat draws, and the picker of
+// Settings → Appearance (the device-wide look) or of a chat's "Wallpaper &
+// color" (its own).
+export global Look {
+    // Behind the open chat's messages: a tile of ostriches, or a photo.
+    in property <image> tile;
+    in property <bool> tiled;
+    in property <image> photo;
+    in property <float> photo-opacity;
+    // The same for the picker's preview, with its accent.
+    in property <image> preview-tile;
+    in property <bool> preview-tiled;
+    in property <image> preview-photo;
+    in property <float> preview-photo-opacity;
+    in property <color> preview-accent;
+    // The picker: the accents, the chosen one ("" none) and the wallpaper.
+    in property <[AccentChip]> accents;
+    in property <[PatternChip]> patterns;
+    in property <string> accent;
+    // The user's own color, "#rrggbb", if that is the chosen accent.
+    in property <string> custom;
+    in property <string> pattern;
+    in property <int> brightness;
+    in property <bool> has-photo;
+    callback pick-accent(string);
+    callback pick-pattern(string);
+    callback pick-brightness(int);
+    callback choose-photo();
+    // A chat's "Wallpaper & color": whether it may be sent to everyone,
+    // what that is called ("For both", "For everyone"), and which is chosen.
+    in property <bool> can-share;
+    in property <string> everyone-label;
+    in property <bool> for-everyone;
+    in property <bool> busy;
+    in property <string> error;
+    callback show();
+    callback audience(bool);
+    callback apply();
+    callback reset();
 }
 
 // A message the search found.
@@ -983,7 +1042,7 @@ component FileRow inherits VerticalLayout {
             width: 36px;
             height: 36px;
             border-radius: 18px;
-            background: play-touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+            background: play-touch.has-hover ? Theme.chat-accent.brighter(10%) : Theme.chat-accent;
             accessible-role: button;
             accessible-label: (current && !Files.paused ? "Pause" : "Play") + " voice message, " + file.detail;
             accessible-action-default => { Files.play(root.message-id, file.id); }
@@ -994,7 +1053,7 @@ component FileRow inherits VerticalLayout {
             Text {
                 text: current && !Files.paused ? "❚❚" : "▶";
                 font-size: 13px;
-                color: Theme.on-accent;
+                color: Theme.chat-on-accent;
             }
         }
         VerticalLayout {
@@ -1011,7 +1070,7 @@ component FileRow inherits VerticalLayout {
                         Rectangle {
                             height: max(3px, bar * 24px);
                             border-radius: 1.5px;
-                            background: i < done * file.waveform.length ? Theme.accent : Theme.muted;
+                            background: i < done * file.waveform.length ? Theme.chat-accent : Theme.muted;
                         }
                     }
                 }
@@ -1027,7 +1086,7 @@ component FileRow inherits VerticalLayout {
                 }
                 save-link := Text {
                     text: "Save";
-                    color: save-touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+                    color: save-touch.has-hover ? Theme.chat-accent.brighter(15%) : Theme.chat-accent;
                     font-size: 11px;
                     save-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -1055,11 +1114,11 @@ component FileRow inherits VerticalLayout {
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
-                background: Theme.accent;
+                background: Theme.chat-accent;
                 Text {
                     text: "📄";
                     font-size: 16px;
-                    color: Theme.on-accent;
+                    color: Theme.chat-on-accent;
                 }
             }
             VerticalLayout {
@@ -1091,7 +1150,7 @@ component Bubble inherits HorizontalLayout {
     padding-bottom: 3px;
     Rectangle {
         max-width: root.bubble-max;
-        background: message.system ? transparent : message.mine ? Theme.accent-soft : Theme.panel;
+        background: message.system ? transparent : message.mine ? Theme.chat-accent-soft : Theme.panel;
         border-radius: 12px;
         accessible-role: text;
         accessible-label: (message.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
@@ -1143,7 +1202,7 @@ component Bubble inherits HorizontalLayout {
                 spacing: 4px;
                 if message.sender != "" && !message.mine: Text {
                     text: message.sender;
-                    color: Theme.accent;
+                    color: Theme.chat-accent;
                     font-size: 12px;
                     font-weight: 600;
                 }
@@ -1154,13 +1213,13 @@ component Bubble inherits HorizontalLayout {
                 }
                 if message.forwarded != "": Text {
                     text: message.forwarded;
-                    color: Theme.accent;
+                    color: Theme.chat-accent;
                     font-size: 12px;
                     font-italic: true;
                 }
                 if message.automatic != "": Text {
                     text: "⏳ " + message.automatic;
-                    color: Theme.accent;
+                    color: Theme.chat-accent;
                     font-size: 12px;
                     font-italic: true;
                     wrap: word-wrap;
@@ -1170,12 +1229,12 @@ component Bubble inherits HorizontalLayout {
                     Rectangle {
                         width: 3px;
                         border-radius: 1.5px;
-                        background: Theme.accent;
+                        background: Theme.chat-accent;
                     }
                     VerticalLayout {
                         Text {
                             text: message.quote-sender;
-                            color: Theme.accent;
+                            color: Theme.chat-accent;
                             font-size: 12px;
                             font-weight: 600;
                         }
@@ -1203,6 +1262,14 @@ component Bubble inherits HorizontalLayout {
                     wrap: word-wrap;
                     font-size: message.system ? 12px : 14px;
                     horizontal-alignment: message.system ? center : left;
+                }
+                if message.look: HorizontalLayout {
+                    alignment: start;
+                    LinkButton {
+                        width: 130px;
+                        text: "Wallpaper & color";
+                        clicked => { root.action("look", message.id); }
+                    }
                 }
                 if message.heir-id != "": Rectangle {
                     background: Theme.panel-alt;
@@ -1233,9 +1300,9 @@ component Bubble inherits HorizontalLayout {
                     for r in message.reactions: Rectangle {
                         height: 24px;
                         border-radius: 12px;
-                        background: r.mine ? Theme.accent-soft : Theme.panel-alt;
+                        background: r.mine ? Theme.chat-accent-soft : Theme.panel-alt;
                         border-width: r.mine ? 1px : 0;
-                        border-color: Theme.accent;
+                        border-color: Theme.chat-accent;
                         accessible-role: button;
                         accessible-label: r.emoji + " " + r.count + (r.mine ? ", yours" : "");
                         accessible-action-default => { root.action("React:" + r.emoji, message.id); }
@@ -1658,6 +1725,162 @@ component Chip inherits Rectangle {
     }
 }
 
+// A chat with the look being chosen.
+component LookPreview inherits Rectangle {
+    height: 120px;
+    border-radius: 10px;
+    clip: true;
+    background: Theme.bg;
+    if Look.preview-photo-opacity > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Look.preview-photo;
+        image-fit: cover;
+        opacity: Look.preview-photo-opacity;
+    }
+    if Look.preview-tiled: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Look.preview-tile;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                background: Theme.panel;
+                border-radius: 12px;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: "How does it look?"; color: Theme.text; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Rectangle {
+                background: Look.preview-accent.with-alpha(Theme.dark ? 0.14 : 0.1);
+                border-radius: 12px;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: "Like an ostrich"; color: Theme.text; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Text { text: "Read"; color: Look.preview-accent; font-size: 11px; }
+        }
+    }
+}
+
+// The accent and the wallpaper to choose from.
+component LookPicker inherits VerticalLayout {
+    spacing: 8px;
+    alignment: start;
+    Text { text: "Accent color"; color: Theme.text-soft; font-size: 13px; }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for a in Look.accents: Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: a.color;
+            border-width: a.id == Look.accent ? 3px : 1px;
+            border-color: a.id == Look.accent ? Theme.text : Theme.panel-alt;
+            accessible-role: radio-button;
+            accessible-label: a.name;
+            accessible-checked: a.id == Look.accent;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Look.pick-accent(a.id); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text { text: "Your own color"; color: Theme.text-soft; font-size: 13px; vertical-alignment: center; }
+        LineEdit {
+            width: 120px;
+            placeholder-text: "#rrggbb";
+            text: Look.custom;
+            accepted(t) => { Look.pick-accent(t); }
+        }
+        Text { text: "then Enter"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+    }
+    Text { text: "Wallpaper"; color: Theme.text-soft; font-size: 13px; }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for p in Look.patterns: Chip {
+            text: p.name;
+            selected: p.id == Look.pattern;
+            clicked => { Look.pick-pattern(p.id); }
+        }
+    }
+    if Look.pattern != "none": HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Text { text: "Brightness"; color: Theme.text-soft; font-size: 13px; vertical-alignment: center; }
+        Chip { text: "Low"; selected: Look.brightness == 1; clicked => { Look.pick-brightness(1); } }
+        Chip { text: "Medium"; selected: Look.brightness == 2; clicked => { Look.pick-brightness(2); } }
+        Chip { text: "High"; selected: Look.brightness == 3; clicked => { Look.pick-brightness(3); } }
+    }
+    if Look.pattern == "photo": HorizontalLayout {
+        alignment: start;
+        LinkButton {
+            width: 120px;
+            text: Look.has-photo ? "Change photo" : "Choose a photo";
+            clicked => { Look.choose-photo(); }
+        }
+    }
+}
+
+// A chat's "Wallpaper & color".
+component LookDialog inherits Dialog {
+    card-width: 460px;
+    Heading { text: "Wallpaper & color"; }
+    if Look.can-share: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Chip { text: "For me"; selected: !Look.for-everyone; clicked => { Look.audience(false); } }
+        Chip { text: Look.everyone-label; selected: Look.for-everyone; clicked => { Look.audience(true); } }
+    }
+    Note {
+        text: Look.for-everyone
+            ? "Everyone in the chat gets it, end-to-end encrypted, unless they set their own."
+            : "Only you see it, on this chat. It comes before what others set.";
+    }
+    LookPreview { }
+    LookPicker { }
+    if Look.error != "": Text { text: Look.error; color: Theme.danger; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 16px;
+        alignment: end;
+        LinkButton {
+            width: 50px;
+            y: (parent.height - self.height) / 2;
+            text: "Reset";
+            clicked => { if (!Look.busy) { Look.reset(); } }
+        }
+        PrimaryButton {
+            width: 110px;
+            text: Look.busy ? "Sending…" : Look.for-everyone ? "Send" : "Apply";
+            clicked => { if (!Look.busy) { Look.apply(); } }
+        }
+    }
+}
+
 // The PINs a change asks for: the current one where it matters, a new one
 // twice.
 component PinFlow inherits VerticalLayout {
@@ -1730,6 +1953,11 @@ component SettingsDialog inherits Dialog {
                     color: Theme.accent;
                     wrap: word-wrap;
                 }
+                SectionTitle { text: "Appearance"; }
+                Note { text: "For every chat on this device; a chat's own look, in its menu, comes first."; }
+                LookPreview { }
+                LookPicker { }
+
                 if !Prefs.duress: SectionTitle { text: "Privacy"; }
                 if !Prefs.duress: Switch {
                     text: "Show when I'm online";
@@ -2303,6 +2531,7 @@ component ChatScreen inherits Rectangle {
                     padding-left: 16px;
                     padding-right: 16px;
                     title-area := TouchArea {
+                        horizontal-stretch: 1;
                         mouse-cursor: pointer;
                         clicked => { Groups.open-info(); }
                         accessible-role: button;
@@ -2322,6 +2551,22 @@ component ChatScreen inherits Rectangle {
                             }
                         }
                     }
+                    Rectangle {
+                        width: 36px;
+                        accessible-role: button;
+                        accessible-label: "Wallpaper & color";
+                        look-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Look.show(); }
+                        }
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: look-touch.has-hover ? Theme.hover : transparent;
+                            Text { text: "🎨"; font-size: 16px; }
+                        }
+                    }
                 }
             }
             if Talk.pinned-id != "": Rectangle {
@@ -2336,14 +2581,14 @@ component ChatScreen inherits Rectangle {
                     spacing: 8px;
                     Rectangle {
                         width: 3px;
-                        background: Theme.accent;
+                        background: Theme.chat-accent;
                         border-radius: 1.5px;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
                         Text {
                             text: "Pinned message";
-                            color: Theme.accent;
+                            color: Theme.chat-accent;
                             font-size: 12px;
                             font-weight: 600;
                         }
@@ -2383,12 +2628,32 @@ component ChatScreen inherits Rectangle {
                     clicked => { root.load-older(); }
                 }
             }
-            list := ListView {
+            Rectangle {
                 vertical-stretch: 1;
-                for message in root.messages: Bubble {
-                    message: message;
-                    bubble-max: list.visible-width * 0.72;
-                    action(item, id) => { root.message-action(item, id); }
+                clip: true;
+                // The wallpaper.
+                if Look.photo-opacity > 0: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Look.photo;
+                    image-fit: cover;
+                    opacity: Look.photo-opacity;
+                }
+                if Look.tiled: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Look.tile;
+                    horizontal-tiling: repeat;
+                    vertical-tiling: repeat;
+                }
+                list := ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    for message in root.messages: Bubble {
+                        message: message;
+                        bubble-max: list.visible-width * 0.72;
+                        action(item, id) => { root.message-action(item, id); }
+                    }
                 }
             }
             Rectangle {
@@ -2399,7 +2664,7 @@ component ChatScreen inherits Rectangle {
                     if root.editing != "": HorizontalLayout {
                         Text {
                             text: "Editing a message";
-                            color: Theme.accent;
+                            color: Theme.chat-accent;
                             font-size: 12px;
                             horizontal-stretch: 1;
                         }
@@ -2413,7 +2678,7 @@ component ChatScreen inherits Rectangle {
                         Rectangle {
                             width: 3px;
                             border-radius: 1.5px;
-                            background: Theme.accent;
+                            background: Theme.chat-accent;
                         }
                         Text {
                             text: "Reply to " + Talk.replying;
@@ -2433,7 +2698,7 @@ component ChatScreen inherits Rectangle {
                         Rectangle {
                             width: 3px;
                             border-radius: 1.5px;
-                            background: Theme.accent;
+                            background: Theme.chat-accent;
                         }
                         Text {
                             text: "Sealed letter: opens at";
@@ -2552,7 +2817,7 @@ component ChatScreen inherits Rectangle {
                                 width: parent.width * Files.record-level;
                                 height: 6px;
                                 border-radius: 3px;
-                                background: Theme.accent;
+                                background: Theme.chat-accent;
                                 animate width { duration: 90ms; }
                             }
                         }
@@ -2582,7 +2847,7 @@ component ChatScreen inherits Rectangle {
                                     width: 34px;
                                     height: 30px;
                                     border-radius: 6px;
-                                    background: i == Emoji.tab ? Theme.accent-soft : tab-touch.has-hover ? Theme.hover : transparent;
+                                    background: i == Emoji.tab ? Theme.chat-accent-soft : tab-touch.has-hover ? Theme.hover : transparent;
                                     accessible-role: tab;
                                     accessible-label: icon;
                                     tab-touch := TouchArea {
@@ -2696,7 +2961,7 @@ component ChatScreen inherits Rectangle {
                             height: 40px;
                             y: (parent.height - self.height) / 2;
                             border-radius: 20px;
-                            background: mic-touch.has-hover ? Theme.accent.brighter(10%) : Theme.accent;
+                            background: mic-touch.has-hover ? Theme.chat-accent.brighter(10%) : Theme.chat-accent;
                             accessible-role: button;
                             accessible-label: "Record a voice message";
                             accessible-action-default => { Files.record(); }
@@ -2708,7 +2973,7 @@ component ChatScreen inherits Rectangle {
                             Text {
                                 text: "🎤";
                                 font-size: 18px;
-                                color: Theme.on-accent;
+                                color: Theme.chat-on-accent;
                             }
                         }
                         PrimaryButton {
@@ -2728,6 +2993,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "safety": SafetyDialog { }
     if Groups.overlay == "group": GroupDialog { }
     if Groups.overlay == "rooms": RoomsDialog { }
+    if Groups.overlay == "look": LookDialog { }
     if Groups.overlay == "settings": SettingsDialog { }
     if Groups.overlay == "photo": PhotoViewer { }
     if Groups.overlay == "forward": ForwardDialog { }

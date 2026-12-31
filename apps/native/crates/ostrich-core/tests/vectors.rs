@@ -239,6 +239,12 @@ fn payloads() {
     let video = payload::decode_payload(s(&v, "payload_video_call"));
     assert!(video.call.unwrap().video);
 
+    let look = payload::decode_payload(s(&v, "payload_look"));
+    let entry = look.look.as_ref().unwrap();
+    assert_eq!(entry.accent, "teal");
+    assert_eq!(entry.wallpaper, Some(("heads".into(), 3)));
+    assert_eq!(payload::encode_payload(&look), s(&v, "payload_look"));
+
     // Something else than a payload is text, the marker included.
     assert_eq!(payload::decode_payload("plain").text, "plain");
     let broken = format!("{}{{oops", payload::MARKER);

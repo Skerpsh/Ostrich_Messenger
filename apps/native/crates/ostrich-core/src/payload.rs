@@ -76,6 +76,20 @@ pub struct SealedLetter {
     pub surprise: bool,
 }
 
+/// A new look of the chat for all its members, sent from the chat's
+/// "Wallpaper & color"; empty (no accent, no wallpaper, no photo): the
+/// chat's look was reset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LookEntry {
+    /// An accent's id or "#rrggbb".
+    pub accent: String,
+    /// The pattern ("running", "large", "heads", "photo", "none") and its
+    /// brightness (1 to 3).
+    pub wallpaper: Option<(String, u8)>,
+    /// The "photo" wallpaper's picture, encrypted and uploaded like a file.
+    pub photo: Option<Attachment>,
+}
+
 const AGE_ARMOR_HEADER: &str = "-----BEGIN AGE ENCRYPTED FILE-----";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -87,6 +101,7 @@ pub struct Payload {
     pub link: Option<LinkPreview>,
     pub call: Option<CallEntry>,
     pub sealed: Option<SealedLetter>,
+    pub look: Option<LookEntry>,
     /// "If I disappear": the sender's OstrichID, left to the chat.
     pub heir: String,
 }
@@ -148,6 +163,18 @@ struct WireSealed {
 }
 
 #[derive(Serialize)]
+struct WireLook {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    a: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    b: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    i: Option<WireAttachment>,
+}
+
+#[derive(Serialize)]
 struct WireOut<'a> {
     t: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -158,6 +185,8 @@ struct WireOut<'a> {
     l: Option<WireLink>,
     #[serde(skip_serializing_if = "Option::is_none")]
     c: Option<WireCall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w: Option<WireLook>,
     #[serde(skip_serializing_if = "Option::is_none")]
     z: Option<WireSealed>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -175,6 +204,8 @@ struct WireIn<'a> {
     l: Option<&'a RawValue>,
     #[serde(default, borrow)]
     c: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    w: Option<&'a RawValue>,
     #[serde(default, borrow)]
     z: Option<&'a RawValue>,
     #[serde(default)]
@@ -218,6 +249,7 @@ pub fn encode_payload(p: &Payload) -> String {
         && p.link.is_none()
         && p.call.is_none()
         && p.sealed.is_none()
+        && p.look.is_none()
         && p.heir.is_empty()
     {
         return p.text.clone();
@@ -245,6 +277,12 @@ pub fn encode_payload(p: &Payload) -> String {
                 d,
                 v: c.video,
             }
+        }),
+        w: p.look.as_ref().map(|l| WireLook {
+            a: (!l.accent.is_empty()).then(|| l.accent.clone()),
+            p: l.wallpaper.as_ref().map(|(p, _)| p.clone()),
+            b: l.wallpaper.as_ref().map(|(_, b)| *b),
+            i: l.photo.as_ref().map(to_wire),
         }),
         z: p.sealed.as_ref().map(|s| WireSealed {
             r: s.round,
@@ -306,6 +344,11 @@ pub fn decode_payload(plain: &str) -> Payload {
             video: c.v,
         });
     }
+    if let Some(w) = wire.w.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.get()).ok())
+        && w.is_object()
+    {
+        p.look = Some(read_look(&w));
+    }
     if let Some(z) = wire.z.and_then(|raw| serde_json::from_str::<WireSealed>(raw.get()).ok())
         && z.r >= 1
         && z.b.len() <= 40_000
@@ -318,6 +361,25 @@ pub fn decode_payload(plain: &str) -> Payload {
         });
     }
     p
+}
+
+/// Each field on its own, the same as the apps' readLook: a malformed one is
+/// left out.
+fn read_look(w: &serde_json::Value) -> LookEntry {
+    let short = |k: &str| w.get(k).and_then(|v| v.as_str()).filter(|s| s.len() <= 16).map(str::to_owned);
+    let photo = w
+        .get("i")
+        .and_then(|i| serde_json::from_value::<WireAttachment>(i.clone()).ok())
+        .and_then(from_wire)
+        .filter(|a| matches!(a.mime.as_str(), "image/jpeg" | "image/png" | "image/webp"));
+    LookEntry {
+        accent: short("a").unwrap_or_default(),
+        wallpaper: short("p").map(|p| {
+            let b = w.get("b").and_then(|b| b.as_f64()).unwrap_or(2.0).round().clamp(1.0, 3.0);
+            (p, b as u8)
+        }),
+        photo,
+    }
 }
 
 /// `None` unless the preview is well-formed and of a link in the message's
