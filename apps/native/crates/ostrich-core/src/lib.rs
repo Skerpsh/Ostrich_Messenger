@@ -24,6 +24,8 @@ pub mod payload;
 pub mod realtime;
 pub mod recovery;
 pub mod recovery_api;
+#[cfg(feature = "net")]
+pub mod rooms;
 #[cfg(feature = "sealed")]
 pub mod sealed;
 pub mod store;

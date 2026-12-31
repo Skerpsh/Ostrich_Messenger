@@ -88,7 +88,8 @@ impl Controller {
                 let (Some(acc), Some(open)) = (s.account.as_ref(), s.open.as_ref()) else {
                     return;
                 };
-                if s.messages.is_empty() {
+                // Rooms are not kept on the device, as in the apps.
+                if s.messages.is_empty() || s.open_chat().is_some_and(|c| c.kind == "room") {
                     return;
                 }
                 (acc.user_id.clone(), open.clone(), s.messages.clone())
@@ -102,6 +103,9 @@ impl Controller {
     /// what is saved of it.
     pub(super) fn cache_message(&self, chat_id: &str, message: Message) {
         let Some(user) = self.user_id() else { return };
+        if self.state.lock().unwrap().chats.iter().any(|c| c.id == chat_id && c.kind == "room") {
+            return;
+        }
         let mut messages = self.cached_messages(chat_id);
         match messages.iter_mut().find(|m| m.id == message.id) {
             Some(m) => *m = message,

@@ -28,7 +28,21 @@ pub struct Me<'a> {
     pub opened: &'a HashMap<String, Payload>,
 }
 
-impl Me<'_> {
+impl<'a> Me<'a> {
+    /// The user as they are in this chat: their persona in a room.
+    pub fn in_chat<'b>(&self, chat: &'b Chat) -> Me<'b>
+    where
+        'a: 'b,
+    {
+        Me {
+            id: chat.own_id(self.id),
+            private_key: self.private_key,
+            group_keys: self.group_keys,
+            signed: self.signed,
+            opened: self.opened,
+        }
+    }
+
     /// A message's payload as shown: an opened letter's own.
     pub fn letter(&self, message_id: &str, p: Payload) -> Payload {
         match (&p.sealed, self.opened.get(message_id)) {
@@ -43,7 +57,7 @@ impl Me<'_> {
 }
 
 pub fn decrypt(me: &Me, chat: &Chat, message_id: &str, sender_id: &str, content: &str) -> Decrypted {
-    if chat.kind == "group" {
+    if chat.keyed() {
         if content.starts_with(group::PREFIX_GROUP) {
             return group::decrypt_group_message(content, message_id, sender_id, |e| me.group_key(&chat.id, e), &chat.id);
         }
@@ -114,6 +128,7 @@ fn describe(p: &Payload, own: bool) -> (String, String) {
 }
 
 pub fn preview(me: &Me, chat: &Chat) -> String {
+    let me = &me.in_chat(chat);
     let Some(last) = &chat.last_message else { return String::new() };
     if last.kind == "system" {
         return groups_api::system_text(&last.sender_id, &last.sender_username, &last.content, me.id);
@@ -121,7 +136,7 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
     let own = last.sender_id == me.id;
     let prefix = if own {
         "You: ".to_owned()
-    } else if chat.kind == "group" && !last.sender_username.is_empty() {
+    } else if chat.keyed() && !last.sender_username.is_empty() {
         format!("{}: ", last.sender_username)
     } else {
         String::new()
@@ -131,6 +146,7 @@ pub fn preview(me: &Me, chat: &Chat) -> String {
 
 /// A message in one line: its text, or what it holds.
 pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
+    let me = &me.in_chat(chat);
     let own = last.sender_id == me.id;
     match decrypt(me, chat, &last.id, &last.sender_id, &last.content) {
         Decrypted::Ok(plain) => {
@@ -159,6 +175,7 @@ pub fn chat_title(me: &Me, chat: &Chat) -> String {
     match chat.kind.as_str() {
         "saved" => "Saved messages".into(),
         "group" => group_info(me, chat).map(|i| i.name).unwrap_or_else(|| "Group".into()),
+        "room" => chat.room_name(),
         _ if chat.username.is_empty() => "Deleted account".into(),
         _ => chat.username.clone(),
     }
@@ -183,7 +200,7 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
             .into(),
         unread: chat.unread_count as i32,
         online: chat.online,
-        group: chat.kind == "group",
+        group: chat.keyed(),
     }
 }
 
@@ -196,6 +213,7 @@ pub fn message_item(
     files: &Files,
     to_load: &mut Vec<Attachment>,
 ) -> MessageItem {
+    let me = &me.in_chat(chat);
     let own = m.sender_id == me.id;
     let system = m.kind == "system";
     let mut rows = Vec::new();
@@ -291,7 +309,10 @@ pub fn message_item(
         },
         id: m.id.clone().into(),
         mine: own,
-        sender: if chat.kind == "group" {
+        sender: if chat.kind == "room" {
+            // A persona: its name and its tag.
+            format!("{} #{}", m.sender_username, ostrich_core::rooms::persona_tag(&m.sender_id)).into()
+        } else if chat.kind == "group" {
             m.sender_username.clone().into()
         } else {
             Default::default()
@@ -428,6 +449,7 @@ fn file_items(list: &[Attachment], files: &Files, to_load: &mut Vec<Attachment>)
 
 /// A message as a reply quotes it: its first line, or what it carries.
 pub fn quote_text(me: &Me, chat: &Chat, id: &str, sender_id: &str, content: &str) -> String {
+    let me = &me.in_chat(chat);
     if content.is_empty() {
         return "Deleted message".into();
     }

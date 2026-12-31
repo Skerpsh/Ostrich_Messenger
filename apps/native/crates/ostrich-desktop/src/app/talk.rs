@@ -94,17 +94,19 @@ impl Controller {
     /// The bar with the open chat's pinned message, and whether this account
     /// may pin (in groups only admins do).
     pub(super) fn render_pinned(&self) {
-        let (id, text, can) = {
+        let (id, text, can, room) = {
             let s = self.state.lock().unwrap();
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
-            let can = !chat.blocked && !chat.blocked_by_me && (chat.kind != "group" || matches!(chat.role.as_str(), "owner" | "admin"));
+            let can = !chat.blocked && !chat.blocked_by_me && (!chat.keyed() || matches!(chat.role.as_str(), "owner" | "admin"));
+            let room = chat.kind == "room";
             match &chat.pinned_message {
-                Some(m) => (m.id.clone(), view::summary(&me, chat, m), can),
-                None => (String::new(), String::new(), can),
+                Some(m) => (m.id.clone(), view::summary(&me, chat, m), can, room),
+                None => (String::new(), String::new(), can, room),
             }
         };
         self.ui(move |w| {
             let t = w.global::<Talk>();
+            t.set_room(room);
             t.set_pinned_id(id.into());
             t.set_pinned_text(text.into());
             t.set_can_pin(can);
@@ -146,6 +148,7 @@ impl Controller {
         let shown = {
             let mut s = self.state.lock().unwrap();
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
+            let me = me.in_chat(chat);
             let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
             let who = if m.sender_id == me.id {
                 "yourself".to_owned()
@@ -172,17 +175,19 @@ impl Controller {
         let (chat_id, before, next) = {
             let mut s = self.state.lock().unwrap();
             let Some(chat_id) = s.open.clone() else { return };
+            // A persona in a room.
+            let own = s.open_chat().map_or(acc.user_id.clone(), |c| c.own_id(&acc.user_id).to_owned());
             let Some(m) = s.messages.iter_mut().find(|m| m.id == id) else {
                 return;
             };
             let before = m.reactions.clone();
-            let mine = before.iter().find(|r| r.user_id == acc.user_id).map(|r| r.emoji.clone());
+            let mine = before.iter().find(|r| r.user_id == own).map(|r| r.emoji.clone());
             let next = (mine.as_deref() != Some(emoji)).then(|| emoji.to_owned());
-            m.reactions.retain(|r| r.user_id != acc.user_id);
+            m.reactions.retain(|r| r.user_id != own);
             if let Some(e) = &next {
                 m.reactions.push(Reaction {
                     emoji: e.clone(),
-                    user_id: acc.user_id.clone(),
+                    user_id: own.clone(),
                 });
             }
             (chat_id, before, next)
@@ -264,6 +269,7 @@ impl Controller {
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
             let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
             let Some(p) = view::payload_of(&me, chat, m) else { return };
+            let me = me.in_chat(chat);
             let Some(target) = s.chats.iter().find(|c| c.id == target_id).cloned() else {
                 return;
             };

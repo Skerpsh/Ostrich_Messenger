@@ -537,3 +537,75 @@ async fn if_i_disappear() {
     let after = o.disappear().await.unwrap();
     assert!(after.switch.as_ref().is_some_and(|s| s.triggered_at.is_some()) && !after.on());
 }
+
+/// Anonymous rooms: two people enter under names, one writes as their
+/// persona with the room's key, the other reads it and reports it.
+#[tokio::test]
+async fn anonymous_rooms() {
+    let Some(server) = server() else {
+        eprintln!("OSTRICH_E2E_SERVER not set: skipped");
+        return;
+    };
+    let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
+    let password = "correct horse battery";
+    let ann = anon.register(&name("rma"), password).await.unwrap();
+    let bob = anon.register(&name("rmb"), password).await.unwrap();
+    let a = anon.clone().with_token(&ann.token);
+    let b = anon.clone().with_token(&bob.token);
+
+    let list = a.rooms().await.unwrap();
+    let room = list.rooms.iter().find(|r| !r.full()).expect("a room with space").clone();
+    assert!(!list.random_nickname.is_empty());
+    let nick_a = format!("ann{}", &ann.user.id[..4]);
+    let joined = a.join_room(&room.id, &nick_a).await.unwrap();
+    assert_eq!(joined.chat_id, room.id);
+    assert!(b.join_room(&room.id, &nick_a).await.is_err(), "the name is taken");
+    b.join_room(&room.id, &format!("bob{}", &bob.user.id[..4])).await.unwrap();
+
+    let chat = a
+        .chats()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == room.id)
+        .expect("the room is listed");
+    assert!(chat.keyed() && chat.kind == "room");
+    assert_eq!(chat.own_id(&ann.user.id), joined.persona_id);
+    assert_eq!(chat.self_username, nick_a);
+    let key: [u8; 32] = crypto::unb64(&chat.room_key).unwrap().try_into().unwrap();
+
+    let id = crypto::new_message_id();
+    let content = ostrich_core::group::encrypt_group_message("hi, room", &id, &joined.persona_id, &key, chat.key_epoch, &chat.id);
+    a.send_message(
+        &chat.id,
+        &ostrich_core::api::NewMessage {
+            id: id.clone(),
+            content,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let theirs = b.chats().await.unwrap().into_iter().find(|c| c.id == room.id).unwrap();
+    let their_key: [u8; 32] = crypto::unb64(&theirs.room_key).unwrap().try_into().unwrap();
+    let page = b.messages(&chat.id, None).await.unwrap();
+    let m = page.messages.iter().find(|m| m.id == id).expect("Bob sees it");
+    assert_eq!(m.sender_id, joined.persona_id, "from the persona, not the account");
+    assert_eq!(m.sender_username, nick_a);
+    let crypto::Decrypted::Ok(text) =
+        ostrich_core::group::decrypt_group_message(&m.content, &m.id, &m.sender_id, |_| Some(&their_key), &chat.id)
+    else {
+        panic!("Bob reads it");
+    };
+    assert_eq!(text, "hi, room");
+    assert!(a.report_room_message(&room.id, &id).await.is_err(), "not one's own");
+    assert!(
+        !b.report_room_message(&room.id, &id).await.unwrap(),
+        "one report does not remove it"
+    );
+
+    a.leave_room(&room.id).await.unwrap();
+    b.leave_room(&room.id).await.unwrap();
+    assert!(!a.chats().await.unwrap().iter().any(|c| c.id == room.id));
+}
