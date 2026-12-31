@@ -609,3 +609,42 @@ async fn anonymous_rooms() {
     b.leave_room(&room.id).await.unwrap();
     assert!(!a.chats().await.unwrap().iter().any(|c| c.id == room.id));
 }
+
+/// Profile pictures: set (the server makes a WebP of it), fetched by id,
+/// seen by a contact's chats list, removed.
+#[tokio::test]
+async fn profile_pictures() {
+    let Some(server) = server() else {
+        eprintln!("OSTRICH_E2E_SERVER not set: skipped");
+        return;
+    };
+    let anon = Client::new(ClientConfig::new(&server, "desktop")).unwrap();
+    let password = "correct horse battery";
+    let ann = anon.register(&name("ava"), password).await.unwrap();
+    let bob = anon.register(&name("avb"), password).await.unwrap();
+    let a = anon.clone().with_token(&ann.token);
+    let b = anon.clone().with_token(&bob.token);
+    b.create_chat(&ann.user.username).await.unwrap();
+
+    // An 8x8 PNG.
+    let png: Vec<u8> = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 2, 0, 0, 0, 75, 109, 41, 220, 0, 0, 0, 20,
+        73, 68, 65, 84, 120, 156, 99, 60, 97, 100, 196, 128, 13, 48, 97, 21, 29, 180, 18, 0, 239, 166, 1, 60, 107, 202, 24, 245, 0, 0, 0,
+        0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let me = a.set_avatar(&png, "image/png").await.unwrap();
+    let id = me.avatar_id.expect("it has one");
+    let webp = anon.avatar(&id).await.unwrap();
+    assert_eq!(&webp[8..12], b"WEBP");
+    let chat = b
+        .chats()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.username == ann.user.username)
+        .unwrap();
+    assert_eq!(chat.avatar_id.as_deref(), Some(id.as_str()));
+    assert!(a.set_avatar(b"not a picture", "image/png").await.is_err());
+    assert!(a.remove_avatar().await.unwrap().avatar_id.is_none());
+    assert!(anon.avatar(&id).await.is_err());
+}

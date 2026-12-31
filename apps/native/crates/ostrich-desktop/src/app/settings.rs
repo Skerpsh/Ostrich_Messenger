@@ -21,6 +21,7 @@ impl Controller {
             c.load_sessions();
             c.load_recovery();
             c.load_disappear();
+            c.load_own_avatar();
         });
         let c = self.clone();
         p.on_submit_flow(move |current, new, repeat| c.submit_flow(current.to_string(), new.to_string(), repeat.to_string()));

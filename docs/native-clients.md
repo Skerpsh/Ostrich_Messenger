@@ -161,7 +161,8 @@ it until it can use it too).
 | Desktop app: made-up values under the duress PIN | opened with the duress PIN, Settings shows the same made-up guardians, "If I disappear" and devices as the other apps (the same record, kept on this device), and changes made then change only them; nothing about them reaches the server. Covered by unit tests |
 | Desktop app: anonymous rooms | the list, entering under a name (the last one, or a random one), writing as the persona with the room's key, names shown with their tag, who is in the room, reporting a message, leaving; the warning that rooms are not end-to-end encrypted. Rooms are not kept on the device, as in the apps. Checked by hand and by a server test with two accounts |
 | Desktop app: emoji picker | the apps' categories and the recent ones (on this device), over the composer; a pick goes at the end of the text. Known limit: a few symbols that also have a text form (❤️, ♥️) show in black and white where the interface font has them (Inter on Linux), since the text renderer does not follow the emoji variation selector |
-| Desktop app: still missing against the current app | chat look (wallpaper, accent), scanning a code with the camera, contacts' profile photos, sending again after a lost connection (outbox), jumping to a found message, calls |
+| Desktop app: profile photos | contacts' photos in the chats list, loaded once each and kept in memory, changed live when a contact changes theirs; the account's own photo added, changed or removed in Settings. Checked by hand (a contact's photo) and by a server test (setting, fetching, removing) |
+| Desktop app: still missing against the current app | chat look (wallpaper, accent), scanning a code with the camera, sending again after a lost connection (outbox), jumping to a found message, calls |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

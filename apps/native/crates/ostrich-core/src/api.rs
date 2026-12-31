@@ -227,6 +227,9 @@ pub struct Chat {
     pub unread_mentions: u32,
     #[serde(default)]
     pub join_requests: u32,
+    /// The other member's (or the group's) profile picture, if any.
+    #[serde(default)]
+    pub avatar_id: Option<String>,
     // Anonymous rooms: their number ("room_03"), their key (kept by the
     // server, so not end-to-end), and the persona the user is there: its id
     // and name (its messages are the user's).
@@ -769,6 +772,51 @@ impl Client {
             Err(ApiError::Server { status: 409, .. }) | Ok(_) => Ok(Uploaded { id, key, hash }),
             Err(e) => Err(e),
         }
+    }
+
+    /// A profile picture (a square WebP; anyone may fetch it by its id).
+    pub async fn avatar(&self, avatar_id: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .http
+            .get(format!("{}/api/avatars/{}", self.config.server, path_escape(avatar_id)))
+            .timeout(ATTACHMENT_TIMEOUT)
+            .header("X-Ostrich-Client", &self.config.client_name)
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        Self::attachment_response(resp).await
+    }
+
+    /// Sets the account's profile picture (JPEG, PNG or WebP; the server
+    /// makes it a square WebP without metadata).
+    pub async fn set_avatar(&self, image: &[u8], mime: &str) -> Result<Account> {
+        #[derive(Deserialize)]
+        struct R {
+            user: Account,
+        }
+        let mut req = self
+            .http
+            .put(format!("{}/api/users/me/avatar", self.config.server))
+            .timeout(ATTACHMENT_TIMEOUT)
+            .header("X-Ostrich-Client", &self.config.client_name)
+            .header("Content-Type", mime)
+            .body(image.to_vec());
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        let resp = req.send().await.map_err(|e| ApiError::Network(e.to_string()))?;
+        let body = Self::attachment_response(resp).await?;
+        Ok(serde_json::from_slice::<R>(&body)
+            .map_err(|e| ApiError::Network(e.to_string()))?
+            .user)
+    }
+
+    pub async fn remove_avatar(&self) -> Result<Account> {
+        #[derive(Deserialize)]
+        struct R {
+            user: Account,
+        }
+        Ok(self.request::<R>(Method::DELETE, "/api/users/me/avatar", None).await?.user)
     }
 
     /// Copies a file this account can read under a new id (forwarding): same

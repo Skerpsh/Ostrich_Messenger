@@ -71,6 +71,12 @@ pub enum Event {
     SettingsChanged,
     /// "If I disappear" changed on another device, or a warning was sent.
     Disappear,
+    /// A contact's username or profile picture changed.
+    Profile {
+        user_id: String,
+        username: String,
+        avatar_id: Option<String>,
+    },
     /// "call_incoming", the call signals and the events this client does not
     /// know yet: the raw JSON, so nothing is lost.
     Other {
@@ -105,6 +111,10 @@ struct Raw {
     last_read_at: Option<String>,
     #[serde(default)]
     error: String,
+    #[serde(default)]
+    username: String,
+    #[serde(rename = "avatarId", default)]
+    avatar_id: Option<String>,
 }
 
 /// Reads one event; `None` for text that is not an event.
@@ -168,6 +178,11 @@ pub fn parse_event(text: &str) -> Option<Event> {
         "chat_deleted" => Event::ChatDeleted { chat_id: raw.chat_id },
         "settings_changed" => Event::SettingsChanged,
         "disappear" => Event::Disappear,
+        "profile" => Event::Profile {
+            user_id: raw.user_id,
+            username: raw.username,
+            avatar_id: raw.avatar_id,
+        },
         "error" => Event::Error { error: raw.error },
         _ => Event::Other {
             kind: raw.kind,

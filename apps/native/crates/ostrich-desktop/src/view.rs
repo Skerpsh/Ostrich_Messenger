@@ -192,6 +192,7 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
             .into(),
         draft: draft.is_some(),
         mentioned: chat.unread_mentions > 0 && chat.unread_count > 0,
+        avatar_id: chat.avatar_id.clone().unwrap_or_default().into(),
         time: chat
             .last_message
             .as_ref()
