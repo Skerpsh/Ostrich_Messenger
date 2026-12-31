@@ -1552,52 +1552,134 @@ component RecoverScreen inherits Rectangle {
 // The OstrichID of a new account, shown once.
 component NewIdScreen inherits Rectangle {
     in property <string> ostrich-id;
+    in property <string> username;
+    in property <bool> copied;
     callback saved();
     callback copy();
+    callback toggle-theme();
+    property <bool> checked;
     background: Theme.bg;
     VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
-            alignment: center;
-            Rectangle {
-                width: 440px;
-                background: Theme.surface;
-                border-radius: 14px;
-                VerticalLayout {
-                    padding: 28px;
-                    spacing: 16px;
-                    Text {
-                        text: "Your OstrichID";
-                        font-size: 22px;
-                        font-weight: 700;
-                        color: Theme.text;
-                    }
-                    Text {
-                        text: "You need it to log in, together with your username and password. It is shown only this once: if you lose it, only friends you choose as guardians (Settings, Recovery through friends) can give it back. Save it somewhere safe, such as a password manager.";
-                        wrap: word-wrap;
-                        color: Theme.text-soft;
-                    }
+        AppHeader {
+            brand: true;
+            title: "Ostrich";
+            subtitle: "@" + root.username;
+            toggle-theme => { root.toggle-theme(); }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: max(self.height, id-page.preferred-height);
+            id-page := VerticalLayout {
+                width: parent.width;
+                height: max(parent.height, self.preferred-height);
+                alignment: center;
+                padding: 20px;
+                HorizontalLayout {
+                    alignment: center;
                     Rectangle {
-                        background: Theme.panel-alt;
-                        border-radius: 8px;
-                        height: 56px;
-                        Text {
-                            text: root.ostrich-id;
-                            font-size: 20px;
-                            font-family: "monospace";
-                            color: Theme.text;
-                            accessible-label: "OstrichID " + root.ostrich-id;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Button {
-                            text: "Copy";
-                            clicked => { root.copy(); }
-                        }
-                        PrimaryButton {
-                            text: "I saved it";
-                            clicked => { root.saved(); }
+                        width: min(480px, root.width - 40px);
+                        background: Theme.panel;
+                        border-radius: 18px;
+                        VerticalLayout {
+                            padding: 24px;
+                            spacing: 18px;
+                            Text {
+                                text: "YOUR OSTRICHID";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                letter-spacing: 3px;
+                            }
+                            Rectangle {
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                background: Theme.accent-soft;
+                                accessible-role: button;
+                                accessible-label: "Copy your OstrichID";
+                                accessible-action-default => { root.copy(); }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.copy(); }
+                                }
+                                VerticalLayout {
+                                    padding-top: 18px;
+                                    padding-bottom: 18px;
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.ostrich-id;
+                                        font-size: 22px;
+                                        font-weight: 700;
+                                        letter-spacing: 1px;
+                                        font-family: "monospace";
+                                        color: Theme.text;
+                                        horizontal-alignment: center;
+                                        accessible-label: "OstrichID " + root.ostrich-id;
+                                    }
+                                    Text {
+                                        text: root.copied ? "Copied!" : "Click to copy";
+                                        font-size: 13px;
+                                        color: Theme.muted;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "You need it to log in, together with your username and password.";
+                                color: Theme.text-soft;
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "It is shown only this once. Ostrich cannot show it again: if you lose it, only friends you choose as guardians (Settings → Recovery through friends) can give it back.";
+                                color: Theme.danger;
+                                font-size: 15px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Save it somewhere safe, such as a password manager.";
+                                color: Theme.text-soft;
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                accessible-role: checkbox;
+                                accessible-checked: root.checked;
+                                accessible-label: "I have saved my OstrichID";
+                                accessible-action-default => { root.checked = !root.checked; }
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 6px;
+                                    border-width: 2px;
+                                    border-color: root.checked ? Theme.accent : Theme.muted;
+                                    background: root.checked ? Theme.accent : transparent;
+                                    if root.checked: Icon { text: Ic.checkmark; size: 16px; color: Theme.on-accent; }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.checked = !root.checked; }
+                                    }
+                                }
+                                Text {
+                                    text: "I have saved my OstrichID";
+                                    color: Theme.text;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.checked = !root.checked; }
+                                    }
+                                }
+                            }
+                            PrimaryButton {
+                                text: "Continue";
+                                enabled: root.checked;
+                                clicked => { root.saved(); }
+                            }
                         }
                     }
                 }
@@ -5435,6 +5517,45 @@ component Welcome inherits Rectangle {
     }
 }
 
+// "@username" with a copy icon, on the accent's soft color.
+component UsernameChip inherits VerticalLayout {
+    in property <string> username;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            height: 35px;
+            border-radius: 17.5px;
+            background: Theme.accent-soft;
+            opacity: chip.has-hover ? 0.85 : 1;
+            accessible-role: button;
+            accessible-label: "Copy your username";
+            accessible-action-default => { Prefs.copy-text("username", ""); }
+            chip := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Prefs.copy-text("username", ""); }
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                Text {
+                    text: Prefs.copied == "username" ? "Copied!" : "@" + root.username;
+                    color: Theme.accent;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if Prefs.copied != "username": Icon {
+                    y: (parent.height - self.height) / 2;
+                    text: Ic.copy-outline;
+                    size: 15px;
+                    color: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
 // No chat open: how friends find this account.
 component NoChatOpen inherits Rectangle {
     in property <string> username;
@@ -5464,40 +5585,7 @@ component NoChatOpen inherits Rectangle {
             font-size: 14px;
             horizontal-alignment: center;
         }
-        HorizontalLayout {
-            alignment: center;
-            Rectangle {
-                height: 35px;
-                border-radius: 17.5px;
-                background: Theme.accent-soft;
-                opacity: chip.has-hover ? 0.85 : 1;
-                accessible-role: button;
-                accessible-label: "Copy your username";
-                accessible-action-default => { Prefs.copy-text("username", ""); }
-                chip := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { Prefs.copy-text("username", ""); }
-                }
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 6px;
-                    Text {
-                        text: Prefs.copied == "username" ? "Copied!" : "@" + root.username;
-                        color: Theme.accent;
-                        font-size: 15px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    if Prefs.copied != "username": Icon {
-                        y: (parent.height - self.height) / 2;
-                        text: Ic.copy-outline;
-                        size: 15px;
-                        color: Theme.accent;
-                    }
-                }
-            }
-        }
+        UsernameChip { username: root.username; }
     }
 }
 
@@ -5784,6 +5872,33 @@ component ChatScreen inherits Rectangle {
                         font-size: 13px;
                         wrap: word-wrap;
                         horizontal-alignment: center;
+                    }
+                    // No chats yet: the welcome card is on the right.
+                    if root.chats-loaded && root.chats.length == 0 && root.search == "": VerticalLayout {
+                        alignment: start;
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-top: 56px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon { text: Ic.chatbubbles-outline; size: 44px; color: Theme.muted; }
+                        }
+                        Text {
+                            text: "No chats yet";
+                            color: Theme.text;
+                            font-size: 18px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Search for a friend by their @username above, or share yours:";
+                            color: Theme.muted;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        UsernameChip { username: root.username; }
                     }
                     ListView {
                         vertical-stretch: 1;
@@ -7250,7 +7365,6 @@ export component AppWindow inherits Window {
     callback login();
     callback register();
     callback id-saved();
-    callback copy-id();
     callback unlock();
     // "Forgot your PIN?": log out of this device, removing what it keeps.
     callback forget-device();
@@ -7311,8 +7425,11 @@ export component AppWindow inherits Window {
     }
     if screen == "new-id": NewIdScreen {
         ostrich-id: root.new-ostrich-id;
+        username: root.username;
+        copied: Prefs.copied == "ostrich-id";
+        toggle-theme => { root.toggle-theme(); }
         saved => { root.id-saved(); }
-        copy => { root.copy-id(); }
+        copy => { Prefs.copy-text("ostrich-id", root.new-ostrich-id); }
     }
     if screen == "lock": LockScreen {
         error: root.error;

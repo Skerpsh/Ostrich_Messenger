@@ -334,8 +334,6 @@ impl Controller {
         let c = self.clone();
         w.on_id_saved(move || c.id_saved());
         let c = self.clone();
-        w.on_copy_id(move || c.copy_id());
-        let c = self.clone();
         w.on_unlock(move || c.unlock());
         let c = self.clone();
         w.on_forget_device(move || c.wipe());
@@ -578,12 +576,6 @@ impl Controller {
             w.set_new_ostrich_id("".into());
             w.set_screen("chats".into());
         });
-    }
-
-    fn copy_id(&self) {
-        if let Some(w) = self.window.upgrade() {
-            self.copy(w.get_new_ostrich_id().to_string());
-        }
     }
 
     /// Puts text on the system clipboard. Called on the UI thread; the
