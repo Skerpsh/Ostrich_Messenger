@@ -185,7 +185,7 @@ pub struct Controller {
     player: Arc<crate::voice::Player>,
 }
 
-fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> std::path::PathBuf {
     directories::ProjectDirs::from("com", "Ostrich", "Ostrich")
         .map(|d| d.data_local_dir().to_owned())
         .unwrap_or_else(|| std::env::temp_dir().join("ostrich-desktop"))
@@ -258,7 +258,7 @@ impl Controller {
 
     fn wire(&self, w: &AppWindow) {
         set_dark(w, self.store.read_string(THEME_KEY).as_deref() != Some("light"));
-        w.set_version(env!("CARGO_PKG_VERSION").into());
+        w.set_version(crate::update::version().into());
 
         let c = self.clone();
         w.on_login(move || c.login());

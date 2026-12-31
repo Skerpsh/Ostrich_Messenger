@@ -28,6 +28,8 @@ pub mod payload;
 pub mod realtime;
 pub mod recovery;
 pub mod recovery_api;
+/// Which release is newer, and whether a download is a signed release.
+pub mod release;
 #[cfg(feature = "net")]
 pub mod rooms;
 #[cfg(feature = "sealed")]

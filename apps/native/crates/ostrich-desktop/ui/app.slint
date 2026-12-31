@@ -250,6 +250,15 @@ export global Talk {
 }
 
 // Settings: privacy, the app lock with its wipe and duress PINs, the account.
+// New versions (src/update.rs).
+export global Updates {
+    in property <string> status;
+    in property <bool> ready;
+    in property <bool> can-check;
+    callback check();
+    callback install();
+}
+
 export global Prefs {
     in property <string> version;
     // Opened with the duress PIN: a plain app lock shows, nothing else of it.
@@ -2397,6 +2406,13 @@ component SettingsDialog inherits Dialog {
 
                 SectionTitle { text: "About"; }
                 Note { text: "Ostrich " + Prefs.version + ". End-to-end encrypted messenger, MIT licence."; }
+                if Updates.status != "": Note { text: Updates.status; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    if Updates.can-check: LinkButton { width: 140px; text: "Check for updates"; clicked => { Updates.check(); } }
+                    if Updates.ready: LinkButton { width: 140px; text: "Restart to update"; clicked => { Updates.install(); } }
+                }
                 AboutSlint { }
             }
         }
@@ -3541,8 +3557,10 @@ export component AppWindow inherits Window {
 // coming; Quit quits.
 export component AppTray inherits SystemTrayIcon {
     in property <int> unread;
+    in property <bool> update-ready;
     callback show-window();
     callback quit();
+    callback install-update();
     icon: @image-url("../assets/icon.png");
     title: "Ostrich";
     tooltip: unread > 0 ? "Ostrich: " + unread + " unread" : "Ostrich";
@@ -3551,6 +3569,10 @@ export component AppTray inherits SystemTrayIcon {
         MenuItem {
             title: "Show Ostrich";
             activated => { root.show-window(); }
+        }
+        if root.update-ready: MenuItem {
+            title: "Restart to update";
+            activated => { root.install-update(); }
         }
         MenuItem {
             title: "Quit";

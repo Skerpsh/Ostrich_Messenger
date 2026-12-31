@@ -176,6 +176,7 @@ it until it can use it too).
 | Desktop app: outbox | own messages show at once and are sent in the background; without network they wait, are kept encrypted on this device (in the apps' layout) and go when the connection is back or every 15 s, also after a restart; a refused one can be sent again or removed from its menu; a group message refused for a changed key is encrypted again. Checked by hand: a message written with the server down, the app restarted, then the server started: it arrived once |
 | Desktop app: jumping to a found message | a message found by the search opens its chat scrolled to it and marked for a moment; when it is older than the newest page, older pages are fetched (up to 20). Checked by hand within the newest page |
 | Desktop app: moving in from the Electron app | at the first start with no session of its own, the app reads the Electron profile (Local Storage, opened with the system's key: DPAPI on Windows, the keyring on Linux) and takes over the session, the key, the app lock with its failure count, the wipe and duress settings, known keys, drafts, theme, accent and wallpaper, and an OstrichID not yet confirmed as written down; the old profile and its keyring entry are removed once the session has reached the server. Checked by hand on Linux with a real Electron profile (PIN set, values sealed with gnome-keyring): the lock screen came first, the PIN opened the account, its chat decrypted, and the old profile was gone; with the keyring missing the old profile stayed and the sign-in screen showed. Windows only built (DPAPI not tried) |
+| Desktop app: installers and updates | Windows installer (NSIS, per user), AppImage, .deb, .rpm and .pacman that install over the Electron app's (see "Moving users from the Electron app"); the app looks for a new release a moment after start and every four hours, downloads it in the background and installs it only when the release's signed SHA256SUMS lists it (the same key as the CLI and the Electron app), on quit or "Restart to update" (Settings, tray); the packages through pkexec. CI installs each package over the last Electron release (Ubuntu, Fedora, Arch, Windows), starts the app on Windows and uninstalls. The download and install against a real release are not tried yet: there is none |
 | Desktop app: still missing against the current app | scanning a login code with the camera |
 | CLI in Rust | not started |
 
@@ -228,6 +229,46 @@ uninstall entry, and the `ostrich://` handler (the Electron app sets it at
 each start: in the registry on Windows, in the desktop file on Linux).
 The Electron app does not start with the system, so there is no autostart
 entry to carry over.
+
+### The native packages
+
+`apps/native/packaging` builds them from the release build of the app:
+
+- `linux/build.sh` makes the .deb, .rpm and .pacman with nfpm and the
+  AppImage with appimagetool (pinned by its hash). The packages keep the
+  Electron ones' name (`ostrich-desktop`), program path
+  (`/opt/Ostrich/ostrich-desktop`), `/usr/bin` link (through
+  update-alternatives), desktop file and icon. The Electron .rpm's removal
+  script takes the link away after an upgrade, so the native .rpm puts it
+  back at the end of the transaction. The Linux build is made on Ubuntu
+  22.04 and needs glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36 or newer);
+  on older systems the update is refused and the Electron app stays.
+- `windows/installer.nsi` installs per user into the Electron app's folder
+  (`%LOCALAPPDATA%\Programs\Ostrich`) as `Ostrich.exe`, removes the
+  Electron files there, and takes over its registry entries (the same
+  GUID), shortcuts and `ostrich://` handler. It accepts what the Electron
+  updater passes (`/S --updated`, `--force-run`). The app is not
+  code-signed, as the Electron app was not.
+- `latest-yml.sh` writes `latest.yml` and `latest-linux.yml` for the
+  Electron updater, listing the native files.
+
+### The switch (the user's call)
+
+The release workflow still builds the Electron app. Switching means, in
+`.github/workflows/release.yml`:
+
+1. In place of `desktop-linux`: build `ostrich-desktop` in release mode on
+   ubuntu-22.04 with `OSTRICH_VERSION` set to the tag's version (as in
+   `native.yml`), run `packaging/linux/build.sh`, and
+   `packaging/latest-yml.sh` with the AppImage first.
+2. In place of `desktop-windows`: the same build on windows-latest,
+   `makensis` with `installer.nsi`, and `latest-yml.sh` for `latest.yml`.
+3. Drop `desktop-flatpak` (its users install the new bundle by hand
+   anyway) or keep the last Electron one; `publish` and the AUR step stay:
+   the files have the same names, so SHA256SUMS signs them as before.
+
+`OSTRICH_VERSION` is what turns the app's own updater on: a build without
+it never updates itself.
 
 ### What the Electron app keeps, and how it is taken over
 
