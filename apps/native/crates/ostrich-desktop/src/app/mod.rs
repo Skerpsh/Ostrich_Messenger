@@ -9,6 +9,7 @@ mod files;
 mod groups;
 mod letters;
 mod recovery;
+mod rooms;
 mod search;
 mod settings;
 mod talk;
@@ -280,6 +281,7 @@ impl Controller {
         self.wire_recovery(w);
         self.wire_letters(w);
         self.wire_disappear(w);
+        self.wire_rooms(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -610,10 +612,18 @@ impl Controller {
         let Some(acc) = self.client() else { return };
         match acc.client.chats().await {
             Ok(chats) => {
-                let chats: Vec<Chat> = chats.into_iter().filter(|c| c.kind != "room").collect();
-                self.cache_chats(&chats);
+                // Rooms are not kept on the device, as in the apps.
+                self.cache_chats(&chats.iter().filter(|c| c.kind != "room").cloned().collect::<Vec<_>>());
                 let added = {
                     let mut s = self.state.lock().unwrap();
+                    // A room's key comes with the list (the server keeps it).
+                    for c in chats.iter().filter(|c| c.kind == "room") {
+                        if let Ok(bytes) = crypto::unb64(&c.room_key)
+                            && let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice())
+                        {
+                            s.group_keys.entry(c.id.clone()).or_default().insert(0, Zeroizing::new(key));
+                        }
+                    }
                     let mut added = false;
                     for c in chats.iter().filter(|c| c.kind == "direct" && !c.user_id.is_empty()) {
                         added |= s.known.remember(&c.user_id, &c.public_key, &c.signing_key);
@@ -851,7 +861,12 @@ impl Controller {
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else {
                 return;
             };
-            let subtitle = if chat.kind == "group" {
+            let subtitle = if chat.kind == "room" {
+                format!(
+                    "{} people · as {} · not end-to-end encrypted",
+                    chat.member_count, chat.self_username
+                )
+            } else if chat.kind == "group" {
                 format!("{} members", chat.member_count)
             } else if chat.kind == "saved" {
                 String::new()
@@ -972,7 +987,7 @@ impl Controller {
     fn encrypt_for(&self, chat: &Chat, id: &str, text: &str) -> Result<String, String> {
         let s = self.state.lock().unwrap();
         let acc = s.account.as_ref().ok_or("not signed in")?;
-        if chat.kind == "group" {
+        if chat.keyed() {
             let key = s
                 .group_keys
                 .get(&chat.id)
@@ -981,7 +996,7 @@ impl Controller {
             return Ok(group_crypto::encrypt_group_message(
                 text,
                 id,
-                &acc.user_id,
+                chat.own_id(&acc.user_id),
                 key,
                 chat.key_epoch,
                 &chat.id,
@@ -1149,7 +1164,7 @@ impl Controller {
             let message = Message {
                 id: id.clone(),
                 chat_id: chat.id.clone(),
-                sender_id: acc.user_id.clone(),
+                sender_id: chat.own_id(&acc.user_id).to_owned(),
                 content: content.clone(),
                 created_at: now,
                 reply_to: quoted,
@@ -1285,6 +1300,7 @@ impl Controller {
             "Pin" => self.pin(Some(id)),
             "Unpin" => self.pin(None),
             "Forward" => self.choose_forward(&id),
+            "Report" => self.report(&id),
             other => {
                 if let Some(emoji) = other.strip_prefix("React:") {
                     self.react(&id, emoji);
@@ -1405,8 +1421,11 @@ impl Controller {
             Event::Message { chat_id, message } => {
                 let (open, own, known, muted, title) = {
                     let s = self.state.lock().unwrap();
-                    let own = s.account.as_ref().is_some_and(|a| a.user_id == message.sender_id);
                     let chat = s.chats.iter().find(|c| c.id == chat_id);
+                    let own = s
+                        .account
+                        .as_ref()
+                        .is_some_and(|a| chat.map_or(a.user_id.as_str(), |c| c.own_id(&a.user_id)) == message.sender_id);
                     (
                         s.open.as_deref() == Some(&chat_id),
                         own,

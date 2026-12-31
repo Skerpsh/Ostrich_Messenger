@@ -227,6 +227,38 @@ pub struct Chat {
     pub unread_mentions: u32,
     #[serde(default)]
     pub join_requests: u32,
+    // Anonymous rooms: their number ("room_03"), their key (kept by the
+    // server, so not end-to-end), and the persona the user is there: its id
+    // and name (its messages are the user's).
+    #[serde(default)]
+    pub room_number: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub room_key: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub self_id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub self_username: String,
+}
+
+impl Chat {
+    /// Messages here use a shared key: a group's, or a room's.
+    pub fn keyed(&self) -> bool {
+        self.kind == "group" || self.kind == "room"
+    }
+
+    /// Who the user is here: their persona in a room, themselves elsewhere.
+    pub fn own_id<'a>(&'a self, user_id: &'a str) -> &'a str {
+        if self.kind == "room" && !self.self_id.is_empty() {
+            &self.self_id
+        } else {
+            user_id
+        }
+    }
+
+    /// "room_03", as the server names it.
+    pub fn room_name(&self) -> String {
+        format!("room_{:02}", self.room_number.unwrap_or(0))
+    }
 }
 
 pub(crate) fn null_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {

@@ -151,6 +151,8 @@ export struct ChatChoice {
 
 // Replying and forwarding.
 export global Talk {
+    // The open chat is an anonymous room.
+    in property <bool> room;
     // The message being answered, as the composer shows it.
     in property <string> replying;
     // Chats to forward to.
@@ -316,6 +318,28 @@ export global Disappear {
     callback cancel();
 }
 
+// Anonymous rooms: the list and entering under a name.
+export struct RoomItem {
+    id: string,
+    name: string,
+    // "12/50".
+    count: string,
+    joined: bool,
+    full: bool,
+}
+
+export global Rooms {
+    in property <[RoomItem]> list;
+    in-out property <string> nickname;
+    // The room being entered.
+    in-out property <string> entering;
+    in property <string> error;
+    in property <bool> busy;
+    callback open();
+    callback reroll();
+    callback join(string, string);
+}
+
 export struct MemberItem {
     id: string,
     name: string,
@@ -339,6 +363,8 @@ export global Groups {
     in property <string> safety-code;
     in property <string> peer;
     in property <bool> can-manage;
+    // The panel is an anonymous room's.
+    in property <bool> room;
     in property <string> group-name;
     in property <[MemberItem]> members;
     in property <string> error;
@@ -1054,6 +1080,10 @@ component Bubble inherits HorizontalLayout {
                     title: "Copy";
                     activated => { root.action("Copy", message.id); }
                 }
+                if Talk.room && !message.mine && !message.system: MenuItem {
+                    title: "Report";
+                    activated => { root.action("Report", message.id); }
+                }
                 if Talk.can-pin && message.status != "sending" && message.status != "failed": MenuItem {
                     title: Talk.pinned-id == message.id ? "Unpin" : "Pin";
                     activated => { root.action(Talk.pinned-id == message.id ? "Unpin" : "Pin", message.id); }
@@ -1435,8 +1465,12 @@ component GroupDialog inherits Dialog {
             clicked => { Groups.rename(root.name); }
         }
     }
+    if Groups.room: Note {
+        text: "Rooms are not end-to-end encrypted: the server can read them and knows which account is behind each name.";
+        color: Theme.danger;
+    }
     Text {
-        text: Groups.members.length + " members";
+        text: Groups.members.length + (Groups.room ? " people" : " members");
         color: Theme.muted;
         font-size: 12px;
     }
@@ -1472,8 +1506,85 @@ component GroupDialog inherits Dialog {
             clicked => { Groups.new-key(); }
         }
         LinkButton {
-            text: "Leave the group";
+            text: Groups.room ? "Leave the room" : "Leave the group";
             clicked => { Groups.leave(); }
+        }
+    }
+}
+
+component RoomsDialog inherits Dialog {
+    card-width: 460px;
+    Heading { text: Rooms.entering == "" ? "Anonymous rooms" : "Enter the room"; }
+    Note { text: "Public rooms of up to 50 people. Nobody in a room knows who you are, and you choose a new name every time you enter."; }
+    Note {
+        text: "Rooms are not end-to-end encrypted: the server can read them and knows which account is behind each name.";
+        color: Theme.danger;
+    }
+    if Rooms.entering == "": ListView {
+        min-height: 120px;
+        preferred-height: min(Rooms.list.length * 40px, 320px);
+        for room in Rooms.list: Rectangle {
+            height: 40px;
+            background: touch.has-hover && !room.full ? Theme.hover : transparent;
+            opacity: room.full ? 0.5 : 1;
+            accessible-role: button;
+            accessible-label: room.name + ", " + room.count + (room.joined ? ", you are in it" : room.full ? ", full" : "");
+            touch := TouchArea {
+                enabled: !room.full;
+                mouse-cursor: room.full ? default : pointer;
+                clicked => {
+                    if (room.joined) {
+                        Rooms.join(room.id, "");
+                    } else {
+                        Rooms.entering = room.id;
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                Text { text: room.name; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                if room.joined: Text { text: "you are here"; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
+                if room.full: Text { text: "full"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                Text { text: room.count; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+            }
+        }
+    }
+    if Rooms.entering != "": Text { text: "What should we call you there?"; color: Theme.text; }
+    if Rooms.entering != "": HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            placeholder-text: "A name for this room";
+            text <=> Rooms.nickname;
+            accepted => { Rooms.join(Rooms.entering, Rooms.nickname); }
+        }
+        LinkButton {
+            width: 110px;
+            y: (parent.height - self.height) / 2;
+            text: "Another name";
+            clicked => { Rooms.reroll(); }
+        }
+    }
+    if Rooms.error != "": Text {
+        text: Rooms.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    if Rooms.entering != "": HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        LinkButton {
+            text: Rooms.busy ? "Entering…" : "Enter";
+            clicked => {
+                if (!Rooms.busy) {
+                    Rooms.join(Rooms.entering, Rooms.nickname);
+                }
+            }
+        }
+        LinkButton {
+            text: "Back to the rooms";
+            clicked => { Rooms.entering = ""; }
         }
     }
 }
@@ -1993,6 +2104,10 @@ component ChatScreen inherits Rectangle {
                         clicked => { root.lock(); }
                     }
                     LinkButton {
+                        text: "Rooms";
+                        clicked => { Rooms.open(); Groups.overlay = "rooms"; }
+                    }
+                    LinkButton {
                         text: "Settings";
                         clicked => { Prefs.open(); Groups.overlay = "settings"; }
                     }
@@ -2476,6 +2591,7 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "new-group": NewGroupDialog { }
     if Groups.overlay == "safety": SafetyDialog { }
     if Groups.overlay == "group": GroupDialog { }
+    if Groups.overlay == "rooms": RoomsDialog { }
     if Groups.overlay == "settings": SettingsDialog { }
     if Groups.overlay == "photo": PhotoViewer { }
     if Groups.overlay == "forward": ForwardDialog { }

@@ -152,15 +152,20 @@ impl Controller {
             s.open_chat().map(|c| c.kind.clone())
         };
         let overlay = match kind.as_deref() {
-            Some("group") => "group",
+            Some("group" | "room") => "group",
             Some("direct") => "safety",
             _ => return,
         };
+        let room = kind.as_deref() == Some("room");
         self.ui(move |w| {
             let g = w.global::<Groups>();
             g.set_error("".into());
+            g.set_room(room);
             g.set_overlay(overlay.into());
         });
+        if room {
+            return self.render_room_panel();
+        }
         if overlay == "group" {
             self.render_group_panel();
             let id = self.state.lock().unwrap().open.clone();
@@ -323,6 +328,9 @@ impl Controller {
     }
 
     fn leave_group(&self) {
+        if self.state.lock().unwrap().open_chat().is_some_and(|c| c.kind == "room") {
+            return self.leave_room();
+        }
         let (Some(acc), Some(id)) = (self.client(), self.state.lock().unwrap().open.clone()) else {
             return;
         };
