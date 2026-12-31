@@ -57,7 +57,8 @@ cargo run -p ostrich-core --example peer -- http://localhost:3000 <username> "He
 ## Packages
 
 `packaging/linux/build.sh VERSION BINARY OUT_DIR` (run from `apps/native`,
-needs nfpm) makes the .deb, .rpm, .pacman and AppImage;
+needs nfpm and desktop-file-utils) makes the .deb, .rpm, .pacman and
+AppImage;
 `packaging/windows/installer.nsi` is built with `makensis -DVERSION=...
 -DPROGRAM=...ostrich-desktop.exe`. Both install over the Electron app (see
 `docs/native-clients.md`). A release build made with `OSTRICH_VERSION`

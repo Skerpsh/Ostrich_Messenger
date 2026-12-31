@@ -4,7 +4,8 @@
 # Run from apps/native. Makes Ostrich-Linux-VERSION.{deb,rpm,pacman,AppImage},
 # the names the Electron app's releases had, so its updater finds them.
 # Needs nfpm (go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0)
-# on PATH; appimagetool is downloaded and checked here.
+# and desktop-file-validate (desktop-file-utils) on PATH; appimagetool is
+# downloaded and checked here.
 set -eu
 
 version=$1

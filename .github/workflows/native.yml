@@ -79,6 +79,7 @@ jobs:
           path: ${{ runner.temp }}/app
       - name: Build the packages
         run: |
+          sudo apt-get update && sudo apt-get install -y desktop-file-utils
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
           export PATH="$PATH:$(go env GOPATH)/bin"
           packaging/linux/build.sh 99.0.0 "$RUNNER_TEMP/app/ostrich-desktop" "$RUNNER_TEMP/out"
@@ -156,7 +157,7 @@ jobs:
         run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress; $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
-          & $nsis -V2 -DVERSION=99.0.0 "-DPROGRAM=$env:RUNNER_TEMP\app\ostrich-desktop.exe" "-DOUTFILE=$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" apps\native\packaging\windows\installer.nsi
+          & $nsis -V2 "-DVERSION=99.0.0" "-DPROGRAM=$env:RUNNER_TEMP\app\ostrich-desktop.exe" "-DOUTFILE=$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" apps\native\packaging\windows\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
       - name: Over the Electron app
         shell: pwsh
