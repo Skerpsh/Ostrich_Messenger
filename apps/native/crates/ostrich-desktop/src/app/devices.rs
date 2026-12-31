@@ -15,7 +15,7 @@ use crate::{DeviceItem, Devices};
 const POLL: Duration = Duration::from_secs(2);
 
 /// A QR code as a picture: black modules on white, with the quiet zone.
-fn qr_image(text: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+pub(super) fn qr_image(text: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
     let width = code.width();
     let colors = code.to_colors();

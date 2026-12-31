@@ -212,6 +212,7 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
             .unwrap_or_else(|| short_time(&chat.updated_at))
             .into(),
         unread: chat.unread_count as i32,
+        join_requests: chat.join_requests as i32,
         online: chat.online,
         group: chat.keyed(),
     }

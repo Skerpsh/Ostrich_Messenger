@@ -10,6 +10,7 @@ mod disappear;
 mod drafts;
 mod files;
 mod groups;
+mod invites;
 mod letters;
 mod looks;
 mod movein;
@@ -60,6 +61,9 @@ struct Account {
 struct State {
     /// "typing…": until when, by chat and user.
     typing: HashMap<(String, String), std::time::Instant>,
+    /// Who asks to join the open group (admins), and the invite being looked at.
+    join_requests: Vec<ostrich_core::groups::FoundUser>,
+    invite_token: Option<String>,
     account: Option<Arc<Account>>,
     chats: Vec<Chat>,
     open: Option<String>,
@@ -300,6 +304,7 @@ impl Controller {
         self.wire_groups(w);
         self.wire_settings(w);
         self.wire_account(w);
+        self.wire_invites(w);
         self.wire_files(w);
         self.wire_voice(w);
         self.wire_talk(w);
@@ -773,6 +778,12 @@ impl Controller {
     }
 
     fn new_chat(&self, name: String) {
+        // A pasted invite or profile link.
+        if let Some(link) = invites::parse_link(&name) {
+            self.ui(|w| w.set_search("".into()));
+            self.search(String::new());
+            return self.open_link(link);
+        }
         let name = name.trim().trim_start_matches('@').to_owned();
         if name.is_empty() {
             return;
@@ -1717,7 +1728,10 @@ impl Controller {
                 self.forget_cached_chat(&chat_id);
                 self.reload_chats().await
             }
-            Event::ChatsChanged => self.reload_chats().await,
+            Event::ChatsChanged => {
+                self.reload_chats().await;
+                self.invites_changed();
+            }
             Event::Call(event) => self.call_event(event).await,
             Event::Disappear => self.load_disappear(),
             Event::Profile {
