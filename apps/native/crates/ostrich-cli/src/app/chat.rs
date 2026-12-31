@@ -58,7 +58,7 @@ pub struct ChatState {
     err: String,
     last_typing: Option<Instant>,
     /// The group's members (mentions).
-    members: Vec<GroupMember>,
+    pub(super) members: Vec<GroupMember>,
     /// Drawn messages, by everything that changes them.
     pub drawn: HashMap<String, Vec<Line<'static>>>,
 }
@@ -300,17 +300,7 @@ impl App {
             return;
         }
         let id = c.id.clone();
-        let chat_id = id.clone();
-        self.with_client(
-            move |c| async move { c.group_members(&chat_id).await },
-            move |app, result| {
-                if let (Ok(members), Some(c)) = (result, &mut app.chat)
-                    && c.id == id
-                {
-                    c.members = members;
-                }
-            },
-        );
+        self.check_group(&id);
     }
 
     /// Older history once scrolled to the top.
@@ -401,6 +391,7 @@ impl App {
             }
             KeyCode::PageDown => c.scroll = c.scroll.saturating_sub(page),
             KeyCode::Char('f') if ctrl => self.open_chat_search(),
+            KeyCode::Char('k' | 'g') if ctrl && chat.kind == "group" => self.open_group_info(&chat),
             KeyCode::Char('k' | 'g') if ctrl => self.open_safety(&chat),
             KeyCode::Char('o') if ctrl => self.open_chat_menu(&chat, true),
             _ => {
@@ -1005,6 +996,7 @@ impl App {
         self.focus = Pane::Chat;
         match zone {
             Zone::ChatBack => self.close_chat(),
+            Zone::ChatHeader if chat.kind == "group" => self.open_group_info(&chat),
             Zone::ChatHeader => self.open_chat_menu(&chat, true),
             Zone::ChatKeyWarning => self.open_safety(&chat),
             Zone::ChatError => self.chat.as_mut().unwrap().err.clear(),
@@ -1412,6 +1404,15 @@ impl App {
         } else if chat.kind == "direct" && chat.public_key.is_empty() && !chat.blocked {
             let text = format!("@{} has not set up end-to-end encryption yet", sanitize(&chat.username));
             out.push((note("", p.muted, &text, p.muted), None));
+        }
+        if chat.kind == "group"
+            && let Some(g) = self.signed.get(&chat.id)
+        {
+            let (trouble, danger) = g.trouble();
+            if !trouble.is_empty() {
+                let (prefix, fg) = if danger { ("! ", p.danger) } else { ("", p.muted) };
+                out.push((note(prefix, fg, &trouble, fg), None));
+            }
         }
         if chat.kind == "direct" && self.key_changed.contains(&chat.user_id) {
             let text = format!(

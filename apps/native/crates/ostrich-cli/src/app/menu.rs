@@ -254,9 +254,12 @@ impl App {
     pub(super) fn chat_items(&self, chat: &Chat, in_chat: bool) -> Vec<Item> {
         let mut items = Vec::new();
         let id = chat.id.clone();
+        if chat.kind == "group" {
+            items.extend(self.group_items(chat));
+        }
         if in_chat {
             items.push(Item::new("Search in chat", |app| app.open_chat_search()).key("Ctrl+F"));
-            if chat.pinned_message.is_some() {
+            if chat.pinned_message.is_some() && (chat.kind != "group" || chat.role == "owner" || chat.role == "admin") {
                 let id = id.clone();
                 items.push(Item::new("Unpin message", move |app| app.pin_message(&id, None)));
             }
@@ -292,7 +295,13 @@ impl App {
                 item.danger("Block? They won't be able to message you")
             });
         }
-        if chat.kind != "group" {
+        if chat.kind == "group" {
+            let id = id.clone();
+            items.push(
+                Item::new("Clear history for me", move |app| app.remove_chat(&id, false)).danger("Clear? The others keep the messages"),
+            );
+            items.extend(self.group_leave_items(chat));
+        } else {
             let question = if chat.kind == "saved" {
                 "Clear Saved messages?".to_owned()
             } else {
@@ -345,6 +354,7 @@ impl App {
             "Ostrich",
             vec![
                 Item::new("New chat", |app| app.start_search("@")).key("n"),
+                Item::new("New group", |app| app.new_group()).key("N"),
                 Item::new("Saved messages", |app| app.open_saved()).key("v"),
                 Item::new("Search chats and messages", |app| app.start_search("")).key("/"),
                 Item::new("Settings", |app| app.open_settings()).key("s"),
@@ -514,7 +524,16 @@ impl App {
         let w = (self.width as usize).saturating_sub(4).min(56);
         let inner = w.saturating_sub(4);
         let mut body = Para::default();
+        // A title too long for the frame (a link, a question) is written
+        // out above the items.
+        let title = sanitize(&menu.title);
+        let long = width(&title) > w.saturating_sub(6);
+        if long {
+            body.wrapped(&title, inner, |s| self.bold(s, p.text));
+            body.blank();
+        }
         // The filter is drawn over this line afterwards.
+        let filter_line = body.lines.len();
         body.push(self.bold("> ", p.accent));
         body.blank();
         let filtering = !menu.filter.is_empty();
@@ -598,12 +617,11 @@ impl App {
                 z.2 = inner as u16;
             }
         }
-        let title = clip(&sanitize(&menu.title), w.saturating_sub(6));
-        let para = self.boxed(&title, body, w);
+        let para = self.boxed(if long { "" } else { &title }, body, w);
         let x = self.width.saturating_sub(w as u16) / 2;
         let y = self.height.saturating_sub(para.lines.len() as u16) / 2;
         self.overlay(buf, &para, Some(Zone::Menu));
-        let field = ratatui::layout::Rect::new(x + 4, y + 1, inner.saturating_sub(2) as u16, 1);
+        let field = ratatui::layout::Rect::new(x + 4, y + 1 + filter_line as u16, inner.saturating_sub(2) as u16, 1);
         let st = super::frame::style(self.pal.text, self.pal.bg);
         let muted = super::frame::style(self.pal.muted, self.pal.bg);
         let cur = super::frame::style(self.pal.accent, self.pal.bg);

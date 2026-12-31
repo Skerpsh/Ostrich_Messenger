@@ -5344,6 +5344,7 @@ dependencies = [
  "hex",
  "keyring",
  "ostrich-core",
+ "qrcode",
  "ratatui",
  "secret-service",
  "serde",

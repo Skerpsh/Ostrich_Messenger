@@ -310,6 +310,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓  Enter", "choose, open"),
             ("/", "search chats and messages, or paste a link"),
             ("n", "new chat by @username"),
+            ("N", "new group"),
             ("v", "Saved messages"),
             ("s", "Settings"),
             ("m", "the chosen chat's menu"),
@@ -322,7 +323,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "send"),
             ("Alt+Enter", "new line"),
             ("Ctrl+F", "search in the chat"),
-            ("Ctrl+K", "safety code"),
+            ("Ctrl+K", "safety code, or the group's info"),
             ("Ctrl+O", "the chat's menu"),
             ("↑", "in an empty field: choose a message"),
         ],
@@ -503,6 +504,9 @@ impl App {
             self.draw_menu(buf);
         } else if self.safety.is_some() {
             self.draw_safety(buf);
+        }
+        if self.qr.is_some() {
+            self.draw_qr(buf);
         }
     }
 
