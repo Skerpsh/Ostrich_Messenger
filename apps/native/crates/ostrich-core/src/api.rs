@@ -571,6 +571,34 @@ impl Client {
         Ok(self.get::<R>("/api/auth/me").await?.user)
     }
 
+    /// Other devices are logged out.
+    pub async fn change_password(&self, current: &str, new: &str) -> Result<()> {
+        self.post::<Value>("/api/auth/password", json!({ "current_password": current, "new_password": new }))
+            .await
+            .map(drop)
+    }
+
+    /// Allowed right after registration, then once per 28 days.
+    pub async fn change_username(&self, username: &str, password: &str) -> Result<Account> {
+        #[derive(Deserialize)]
+        struct R {
+            user: Account,
+        }
+        let r: R = self
+            .post("/api/auth/username", json!({ "username": username, "password": password }))
+            .await?;
+        Ok(r.user)
+    }
+
+    /// Deletes the account for good: needs the password and the OstrichID
+    /// (normalized, see `crypto::normalize_ostrich_id`).
+    pub async fn delete_account(&self, password: &str, ostrich_id: &str) -> Result<()> {
+        let auth_key = crate::crypto::derive_from_ostrich_id(ostrich_id).auth_key;
+        self.post::<Value>("/api/auth/delete-account", json!({ "password": password, "auth_key": auth_key }))
+            .await
+            .map(drop)
+    }
+
     pub async fn logout(&self) -> Result<()> {
         self.request::<Value>(Method::POST, "/api/auth/logout", None).await.map(drop)
     }

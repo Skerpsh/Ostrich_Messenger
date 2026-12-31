@@ -1,6 +1,7 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod account;
 mod avatars;
 mod cache;
 mod calls;
@@ -298,6 +299,7 @@ impl Controller {
         w.on_lock(move || c.lock_now());
         self.wire_groups(w);
         self.wire_settings(w);
+        self.wire_account(w);
         self.wire_files(w);
         self.wire_voice(w);
         self.wire_talk(w);
