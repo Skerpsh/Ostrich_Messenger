@@ -35,6 +35,20 @@ export struct ChatItem {
     draft: bool,
     // Unread messages that mention this account (groups).
     mentioned: bool,
+    // The profile picture, "" if none.
+    avatar-id: string,
+}
+
+// Profile pictures, loaded once each: the image for an id (empty until it
+// has loaded; `generation` changes when one has).
+export global Avatars {
+    in property <int> generation;
+    pure callback image-of(string, int) -> image;
+    // Own: the picture, and changing or removing it.
+    in property <string> own;
+    in property <string> notice;
+    callback change();
+    callback remove();
 }
 
 // A file of a message.
@@ -840,6 +854,18 @@ component ChatRow inherits Rectangle {
                 text: chat.group ? "#" : chat.title.character-count > 0 ? "@" : "?";
                 color: Theme.text-soft;
                 font-size: 16px;
+            }
+            if chat.avatar-id != "": Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                clip: true;
+                Image {
+                    width: 40px;
+                    height: 40px;
+                    source: Avatars.image-of(chat.avatar-id, Avatars.generation);
+                    image-fit: cover;
+                }
             }
             if chat.online: Rectangle {
                 x: parent.width - 12px;
@@ -2047,6 +2073,34 @@ component SettingsDialog inherits Dialog {
                 if Disappear.notice != "": Note { text: Disappear.notice; }
 
                 SectionTitle { text: "Account"; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 56px;
+                        height: 56px;
+                        border-radius: 28px;
+                        clip: true;
+                        background: Theme.panel-alt;
+                        if Avatars.own == "": Text { text: "@"; color: Theme.text-soft; font-size: 20px; }
+                        if Avatars.own != "": Image {
+                            width: 56px;
+                            height: 56px;
+                            source: Avatars.image-of(Avatars.own, Avatars.generation);
+                            image-fit: cover;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            LinkButton { width: 100px; text: Avatars.own == "" ? "Add a photo" : "Change photo"; clicked => { Avatars.change(); } }
+                            if Avatars.own != "": LinkButton { width: 100px; text: "Remove photo"; clicked => { Avatars.remove(); } }
+                        }
+                        if Avatars.notice != "": Text { text: Avatars.notice; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 16px;
                     alignment: start;

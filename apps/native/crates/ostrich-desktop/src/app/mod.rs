@@ -1,6 +1,7 @@
 //! The app's logic: signing in, the chats, the open chat, sending, the live
 //! websocket and the app lock. The window only shows what this gives it.
 
+mod avatars;
 mod cache;
 mod devices;
 mod disappear;
@@ -128,6 +129,8 @@ struct State {
     banner_closed: String,
     left: Option<disappear::LeftDraft>,
     left_targets: Vec<String>,
+    /// Profile pictures being fetched or fetched.
+    avatars_asked: HashSet<String>,
 }
 
 impl State {
@@ -284,6 +287,7 @@ impl Controller {
         self.wire_disappear(w);
         self.wire_rooms(w);
         self.wire_emoji(w);
+        self.wire_avatars(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -1528,6 +1532,11 @@ impl Controller {
             }
             Event::ChatsChanged => self.reload_chats().await,
             Event::Disappear => self.load_disappear(),
+            Event::Profile {
+                user_id,
+                username,
+                avatar_id,
+            } => self.profile_changed(&user_id, username, avatar_id),
             _ => {}
         }
     }

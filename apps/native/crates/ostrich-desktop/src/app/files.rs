@@ -91,7 +91,7 @@ fn mime_of(path: &Path) -> String {
 }
 
 /// A picture, turned upright and scaled to fit in a square of `side`.
-fn decode_picture(bytes: &[u8], side: u32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+pub(super) fn decode_picture(bytes: &[u8], side: u32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
     use image::ImageDecoder;
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
