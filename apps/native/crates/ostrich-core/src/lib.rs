@@ -7,6 +7,8 @@
 
 #[cfg(feature = "net")]
 pub mod api;
+/// One-to-one calls: signals, the handshake, the server's side.
+pub mod calls;
 pub mod chain;
 pub mod crypto;
 #[cfg(feature = "net")]

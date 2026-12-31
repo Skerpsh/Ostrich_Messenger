@@ -37,6 +37,9 @@ const SIGNING_INFO: &[u8] = b"ostrich/v1 signing";
 const ATTACHMENT_AAD: &[u8] = b"ostrich/v1 attachment";
 const LINK_INFO: &str = "ostrich/v1 device link";
 const SETTINGS_INFO: &str = "ostrich/v1 settings";
+const CALL_INFO: &[u8] = b"ostrich/v1 call";
+const CALL_AAD_PREFIX: &str = "ostrich/v1 call signal";
+pub const CALL_PREFIX: &str = "c1:";
 pub const SETTINGS_PREFIX: &str = "s1:";
 
 /// The text shown for a message that cannot be decrypted.
@@ -448,6 +451,49 @@ pub fn decrypt_attachment(sealed: &[u8], key: &str) -> Result<Vec<u8>, Error> {
         return Err(Error::BadAttachment);
     }
     open(&key, ATTACHMENT_AAD, sealed).ok_or(Error::BadAttachment)
+}
+
+// --- calls ---
+
+fn call_key(private: &[u8; 32], peer_public: &str, chat_id: &str) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let shared = dh_b64(private, peer_public)?;
+    Ok(hkdf32(shared.as_ref(), chat_id.as_bytes(), CALL_INFO))
+}
+
+fn call_aad(chat_id: &str, call_id: &str, sender_id: &str) -> Vec<u8> {
+    format!("{CALL_AAD_PREFIX}\0{chat_id}\0{call_id}\0{sender_id}").into_bytes()
+}
+
+/// A call's signal (JSON) for the other member of a direct chat, bound to
+/// the chat, the call and its sender.
+pub fn encrypt_call_signal(
+    json: &str,
+    chat_id: &str,
+    call_id: &str,
+    sender_id: &str,
+    private: &[u8; 32],
+    peer_public: &str,
+) -> Result<String, Error> {
+    let key = call_key(private, peer_public, chat_id)?;
+    Ok(format!(
+        "{CALL_PREFIX}{}",
+        b64(&seal(key.as_ref(), &call_aad(chat_id, call_id, sender_id), json.as_bytes()))
+    ))
+}
+
+/// The signal's JSON, if it was sent for this call by `sender_id`.
+pub fn decrypt_call_signal(
+    data: &str,
+    chat_id: &str,
+    call_id: &str,
+    sender_id: &str,
+    private: &[u8; 32],
+    peer_public: &str,
+) -> Option<String> {
+    let rest = data.strip_prefix(CALL_PREFIX)?;
+    let key = call_key(private, peer_public, chat_id).ok()?;
+    let plain = open(key.as_ref(), &call_aad(chat_id, call_id, sender_id), &unb64(rest).ok()?)?;
+    String::from_utf8(plain).ok()
 }
 
 // --- synced settings ---
