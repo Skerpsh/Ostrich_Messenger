@@ -63,6 +63,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The CLI also runs on macOS, as the Go CLI did (there is no desktop app
+  # for macOS): the core and the CLI there.
+  cli-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: cargo clippy --all-targets --locked -p ostrich-core -p ostrich-cli -- -D warnings
+      - run: cargo test --locked -p ostrich-core -p ostrich-cli
+
   # The Linux packages, installed over the Electron app's (the last
   # Electron release) on Ubuntu, Fedora and Arch, then removed. Version
   # 99.0.0 only to be newer; nothing here is published.

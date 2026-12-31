@@ -1,0 +1,43 @@
+[package]
+name = "ostrich-cli"
+description = "Ostrich in the terminal: the end-to-end encrypted messenger, for Linux, macOS and Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ostrich"
+path = "src/main.rs"
+
+[dependencies]
+ostrich-core = { path = "../ostrich-core" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+futures-util = { version = "0.3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.22"
+dirs = "6"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+unicode-width = "0.2"
+zeroize = "1"
+arboard = { version = "3", default-features = false }
+# The "system" theme: the terminal's background, asked once at start.
+terminal-colorsaurus = "1"
+
+# The system keyring, the same entries the Go CLI used (go-keyring).
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
+# Copying under Wayland too.
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }

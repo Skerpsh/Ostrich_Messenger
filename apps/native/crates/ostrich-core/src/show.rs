@@ -63,6 +63,30 @@ pub fn decrypt(me: &Me, chat: &Chat, message_id: &str, sender_id: &str, content:
     crypto::decrypt_message(content, message_id, sender_id, Some(me.private_key), &chat.public_key, &chat.id)
 }
 
+/// A message's content for the chat: with the group's current key, or for
+/// the other member (or for oneself, in Saved messages).
+pub fn encrypt_for(me: &Me, chat: &Chat, id: &str, text: &str) -> Result<String, String> {
+    if chat.keyed() {
+        let key = me
+            .group_key(&chat.id, chat.key_epoch)
+            .ok_or("The group's key has not reached this device yet")?;
+        return Ok(group::encrypt_group_message(
+            text,
+            id,
+            chat.own_id(me.id),
+            key,
+            chat.key_epoch,
+            &chat.id,
+        ));
+    }
+    let peer_key = if chat.kind == "saved" {
+        crypto::public_key_of(me.private_key)
+    } else {
+        chat.public_key.clone()
+    };
+    crypto::encrypt_message(text, id, me.id, me.private_key, &peer_key, &chat.id).map_err(|e| e.to_string())
+}
+
 fn local_time(rfc3339: &str) -> Option<OffsetDateTime> {
     crate::when::parse_local(rfc3339)
 }
