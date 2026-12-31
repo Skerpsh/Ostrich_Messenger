@@ -7,9 +7,11 @@
 mod auth;
 mod chat;
 mod frame;
+mod groups;
 mod list;
 mod menu;
 mod outbox;
+mod qr;
 mod realtime;
 mod settings;
 mod synclook;
@@ -132,6 +134,7 @@ pub enum Zone {
     SetField(usize),
     SetSubmit,
     SetForm,
+    Qr,
 }
 
 /// The signed-in account.
@@ -211,6 +214,8 @@ pub struct App {
     pub safety: Option<menu::Safety>,
     pub help: Option<usize>,
     pub prompt: Option<Prompt>,
+    /// A QR code over the screen: its title and text.
+    pub qr: Option<(String, String)>,
     pub toast: Option<(String, bool, Instant)>,
     title: String,
     /// Where things were drawn, for the mouse.
@@ -272,6 +277,7 @@ impl App {
             safety: None,
             help: None,
             prompt: None,
+            qr: None,
             toast: None,
             title: String::new(),
             zones: Vec::new(),
@@ -548,6 +554,7 @@ impl App {
         self.drafts.clear();
         self.menu = None;
         self.prompt = None;
+        self.qr = None;
         self.safety = None;
         self.reset_groups();
         self.known = KnownKeys::default();
@@ -804,8 +811,17 @@ impl App {
             return;
         }
         // The commands, from anywhere but over another window.
-        if ctrl && key.code == KeyCode::Char('p') && self.prompt.is_none() && self.menu.is_none() && self.safety.is_none() {
+        if ctrl
+            && key.code == KeyCode::Char('p')
+            && self.prompt.is_none()
+            && self.menu.is_none()
+            && self.safety.is_none()
+            && self.qr.is_none()
+        {
             return self.open_palette();
+        }
+        if self.qr.is_some() {
+            return self.qr_key(key);
         }
         if self.prompt.is_some() {
             return self.prompt_key(key);
@@ -861,7 +877,7 @@ impl App {
 
     /// "?" is not text being typed.
     fn help_key_free(&self) -> bool {
-        if self.prompt.is_some() || self.menu.is_some() || self.safety.is_some() {
+        if self.prompt.is_some() || self.menu.is_some() || self.safety.is_some() || self.qr.is_some() {
             return false;
         }
         match self.focus {
@@ -907,6 +923,9 @@ impl App {
                 self.prompt = None;
             }
             return;
+        }
+        if self.qr.is_some() {
+            return self.qr_mouse(ev);
         }
         if self.menu.is_some() {
             return self.menu_mouse(ev);

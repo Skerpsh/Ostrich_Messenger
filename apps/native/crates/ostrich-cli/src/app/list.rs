@@ -253,6 +253,7 @@ impl App {
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => self.activate_row(),
             KeyCode::Char('/') => self.start_search(""),
             KeyCode::Char('n') if !shift => self.start_search("@"),
+            KeyCode::Char('N') => self.new_group(),
             KeyCode::Char('v') => self.open_saved(),
             KeyCode::Char('m' | '.') => {
                 if let Some(ListRow::Chat(i)) = self.list_rows().get(self.list.cursor) {
@@ -316,11 +317,11 @@ impl App {
                 }
                 self.start_chat(name.to_lowercase());
             }
-            Link::Join(_) => self.show_toast("Open the invite in the desktop, web or mobile app to ask to join", true),
+            Link::Join(token) => self.open_invite(token),
         }
     }
 
-    fn start_chat(&mut self, username: String) {
+    pub(super) fn start_chat(&mut self, username: String) {
         if self.list.starting {
             return;
         }
