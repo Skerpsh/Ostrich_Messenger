@@ -1,4 +1,9 @@
 #!/bin/sh
+# The Electron app's files that its package manager left behind (an RPM
+# upgrade keeps what the old package did not list): this package has none
+# of its own there.
+rm -rf /opt/Ostrich/resources /opt/Ostrich/locales
+
 # /usr/bin/ostrich-desktop points to the program, as the Electron packages
 # had it (through update-alternatives where there is one).
 if command -v update-alternatives >/dev/null 2>&1; then

@@ -34,6 +34,8 @@ pub mod release;
 pub mod rooms;
 #[cfg(feature = "sealed")]
 pub mod sealed;
+#[cfg(all(feature = "net", feature = "sealed"))]
+pub mod show;
 pub mod store;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
