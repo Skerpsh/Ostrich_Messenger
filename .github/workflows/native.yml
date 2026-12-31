@@ -29,7 +29,18 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       # The desktop app's window (fonts, keyboard) on Linux.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev libglib2.0-dev
+      # Calls: libwebrtc's C++ bridge needs clang 21 or newer, and pkg-config
+      # that keeps /usr/include out of its include path (apps/native/README.md).
+      - if: runner.os == 'Linux'
+        run: |
+          wget -qO "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          sudo bash "$RUNNER_TEMP/llvm.sh" 21
+          {
+            echo "CC=clang-21"
+            echo "CXX=clang++-21"
+            echo "PKG_CONFIG=$GITHUB_WORKSPACE/apps/native/tools/pkg-config"
+          } >> "$GITHUB_ENV"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

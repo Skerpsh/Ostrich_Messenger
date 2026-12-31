@@ -8,7 +8,7 @@ Until they do everything the current ones do, the desktop app is
 | Crate | What |
 |---|---|
 | [`crates/ostrich-core`](crates/ostrich-core) | Protocol, end-to-end encryption, app lock, local records, HTTP API and websocket, shared by both clients |
-| [`crates/ostrich-desktop`](crates/ostrich-desktop) | The desktop app (Slint): sign-in and text chats so far |
+| [`crates/ostrich-desktop`](crates/ostrich-desktop) | The desktop app (Slint) |
 
 ## Building and testing
 
@@ -32,8 +32,9 @@ OSTRICH_E2E_SERVER=http://localhost:3000 cargo test --test server_e2e
 cargo run --release -p ostrich-desktop
 ```
 
-On Linux it needs the fontconfig and xkbcommon development packages to build
-(`libfontconfig1-dev libxkbcommon-dev` on Debian and Ubuntu).
+On Linux it needs the fontconfig, xkbcommon and ALSA development packages to
+build (`libfontconfig1-dev libxkbcommon-dev libasound2-dev` on Debian and
+Ubuntu), and what calls need (below).
 
 | Variable | What |
 |---|---|
@@ -55,11 +56,20 @@ cargo run -p ostrich-core --example peer -- http://localhost:3000 <username> "He
 
 ## Calls (libwebrtc)
 
-Calls will use the `libwebrtc` crate, which links Google's prebuilt
-libwebrtc. Building it needs:
+Calls use the `libwebrtc` crate, which links Google's prebuilt libwebrtc
+(downloaded while building), with the system's microphone and speakers
+(PulseAudio or PipeWire on Linux), and `nokhwa` for the camera (Video4Linux,
+Media Foundation). On Linux the build needs:
 
-- clang 21 or newer as `CC` and `CXX`
-- on Linux, pkg-config must not put `/usr/include` before the libc++ headers
-  libwebrtc ships: use a `PKG_CONFIG` wrapper that unsets
-  `PKG_CONFIG_ALLOW_SYSTEM_CFLAGS`, and keep `libva.pc` out of
-  `PKG_CONFIG_LIBDIR` (its include directory is `/usr/include`)
+- clang 21 or newer as `CC` and `CXX` (libwebrtc's C++ bridge is compiled
+  against Chromium's libc++, which needs a recent clang); on Debian and
+  Ubuntu, [apt.llvm.org](https://apt.llvm.org) has it
+- `PKG_CONFIG=$PWD/tools/pkg-config`: keeps `/usr/include` out of the
+  include path ahead of those headers
+- `libglib2.0-dev`, and libclang for the camera's bindings
+
+```bash
+CC=clang-21 CXX=clang++-21 PKG_CONFIG=$PWD/tools/pkg-config cargo run --release -p ostrich-desktop
+```
+
+Windows builds with the MSVC toolchain as it is.

@@ -24,6 +24,10 @@ async fn main() {
     client.create_chat(peer).await.unwrap();
     let chat = client.chats().await.unwrap().into_iter().find(|c| &c.username == peer).unwrap();
     println!("@{name} → @{peer}");
+    // To sign in to this account in another app too.
+    if let Some(id) = &me.new_ostrich_id {
+        println!("OstrichID {id}");
+    }
     let mut ws = Connection::open(&client).await.unwrap();
     ws.join(&chat.id).await.unwrap();
     for text in texts {
