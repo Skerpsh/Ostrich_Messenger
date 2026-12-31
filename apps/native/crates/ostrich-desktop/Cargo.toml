@@ -1,0 +1,69 @@
+[package]
+name = "ostrich-desktop"
+description = "Ostrich for Windows and Linux: the end-to-end encrypted messenger, native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ostrich-desktop"
+path = "src/main.rs"
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+ostrich-core = { path = "../ostrich-core" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+keyring = { version = "3", features = ["windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+directories = "6"
+sha2 = "0.11"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+time = { version = "0.3", features = ["parsing", "formatting", "macros"] }
+notify-rust = "4"
+# The system's light or dark setting, for the "system" theme.
+dark-light = "3"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "symphonia-isomp4", "symphonia-aac"] }
+symphonia = { version = "0.5", default-features = false, features = ["mkv", "ogg"] }
+opus-decoder = "0.1"
+rusty_aac = "2"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# The same font index Slint uses (through i-slint-common), to find the
+# system's interface and emoji fonts.
+fontique = "0.12"
+# Login codes: made here, and read from a picture of one.
+qrcode = { version = "0.14", default-features = false }
+rqrr = "0.10"
+# Calls: Google's libwebrtc (prebuilt), with the system's microphone and
+# speakers.
+libwebrtc = "0.5.2"
+futures-util = { version = "0.3", default-features = false }
+# Moving in from the Electron app: its Local Storage (LevelDB) and the
+# system keyring's encryption of it.
+rusty-leveldb = "4"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
+interprocess = "2"
+open = "5"
+
+# The camera, for video calls.
+[target.'cfg(target_os = "linux")'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
+secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"

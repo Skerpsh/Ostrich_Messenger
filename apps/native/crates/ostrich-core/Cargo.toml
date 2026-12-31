@@ -1,0 +1,47 @@
+[package]
+name = "ostrich-core"
+description = "Ostrich's protocol, end-to-end encryption, local security and sync, shared by the native desktop app and the CLI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chacha20poly1305 = "0.11"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+ed25519-dalek = "3"
+hkdf = "0.13"
+sha2 = "0.11"
+scrypt = "0.12"
+base64 = "0.22"
+hex = "0.4"
+getrandom = "0.3"
+zeroize = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+regex-lite = "0.1"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+jiff = "0.2"
+mime_guess = "2"
+
+# Network (the "net" feature, on by default).
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks", "http2"], optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"], optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+url = { version = "2", optional = true }
+tokio-socks = { version = "0.5", optional = true }
+
+# Sealed letters (time-locked with drand), the "sealed" feature.
+tlock_age = { version = "0.0.10", features = ["armor"], optional = true }
+
+[features]
+default = ["net", "sealed"]
+sealed = ["dep:tlock_age"]
+net = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:url", "dep:tokio-socks"]
+
+[dev-dependencies]
+hex = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

@@ -156,6 +156,7 @@ var clientNames = map[string]string{
 	"android": "Android",
 	"macos":   "Mac",
 	"windows": "Windows",
+	"desktop": "Desktop app",
 	"cli":     "Terminal (CLI)",
 }
 

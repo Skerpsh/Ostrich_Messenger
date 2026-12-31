@@ -1,0 +1,295 @@
+# The native clients in Rust (apps/native): format, lint and tests on Linux
+# and Windows, and the core against a running server.
+name: Native
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/native/**", "shared/test-vectors/**", ".github/workflows/native.yml"]
+  pull_request:
+    paths: ["apps/native/**", "shared/test-vectors/**", "apps/server/**", ".github/workflows/native.yml"]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run still going for it.
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 22.04: the Linux build then needs glibc 2.35 at most, as
+        # the packages say (packaging/linux/nfpm.yaml).
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # The desktop app's window (fonts, keyboard) on Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev libglib2.0-dev
+      # Calls: libwebrtc's C++ bridge needs clang 21 or newer, and pkg-config
+      # that keeps /usr/include out of its include path (apps/native/README.md).
+      - if: runner.os == 'Linux'
+        run: |
+          wget -qO "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          sudo bash "$RUNNER_TEMP/llvm.sh" 21
+          {
+            echo "CC=clang-21"
+            echo "CXX=clang++-21"
+            echo "PKG_CONFIG=$GITHUB_WORKSPACE/apps/native/tools/pkg-config"
+          } >> "$GITHUB_ENV"
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      # The desktop app as a release build: an unsigned build of this
+      # commit, kept for a week, packed by the jobs below.
+      - run: cargo build --release --locked -p ostrich-desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ostrich-desktop-${{ runner.os }}
+          path: |
+            apps/native/target/release/ostrich-desktop
+            apps/native/target/release/ostrich-desktop.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The CLI also runs on macOS, as the Go CLI did (there is no desktop app
+  # for macOS): the core and the CLI there.
+  cli-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: cargo clippy --all-targets --locked -p ostrich-core -p ostrich-cli -- -D warnings
+      - run: cargo test --locked -p ostrich-core -p ostrich-cli
+
+  # The CLI as the release would ship it, for every system the Go CLI was
+  # released for, under the Go CLI's file names (which the self-update
+  # looks for): static on Linux (musl), and run once where it can. Kept for
+  # a week; nothing is published (release.yml still ships the Go CLI).
+  cli-builds:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: ostrich-linux-amd64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: ostrich-linux-arm64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, file: ostrich-darwin-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, file: ostrich-darwin-amd64, cross: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, file: ostrich-windows-amd64.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked -p ostrich-cli --target ${{ matrix.target }}
+      - name: Name it as the release does
+        run: |
+          mkdir -p dist
+          ext=""
+          [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          cp "target/${{ matrix.target }}/release/ostrich$ext" "dist/${{ matrix.file }}"
+      - if: ${{ !matrix.cross }}
+        run: dist/${{ matrix.file }} --version
+      - if: runner.os == 'Linux'
+        run: file dist/${{ matrix.file }} | grep -q 'static'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.file }}
+          path: apps/native/dist/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # The Linux packages, installed over the Electron app's (the last
+  # Electron release) on Ubuntu, Fedora and Arch, then removed. Version
+  # 99.0.0 only to be newer; nothing here is published.
+  packages-linux:
+    needs: core
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: apps/native
+    env:
+      OLD: https://github.com/Skerpsh/Ostrich_Messenger/releases/download/v1.5.24/Ostrich-Linux-1.5.24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ostrich-desktop-Linux
+          path: ${{ runner.temp }}/app
+      - name: Build the packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y desktop-file-utils
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          packaging/linux/build.sh 99.0.0 "$RUNNER_TEMP/app/ostrich-desktop" "$RUNNER_TEMP/out"
+      - name: Over the Electron app on Ubuntu
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.deb "$OLD.deb"
+          sudo apt-get update
+          sudo apt-get install -y ./old.deb
+          test -e /opt/Ostrich/resources/app.asar
+          sudo apt-get install -y ./Ostrich-Linux-99.0.0.deb
+          dpkg -s ostrich-desktop | grep -x "Version: 99.0.0-1"
+          test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+          test ! -e /opt/Ostrich/resources
+          test "$(cat /opt/Ostrich/package-type)" = deb
+          grep -x "Exec=/opt/Ostrich/ostrich-desktop %U" /usr/share/applications/ostrich-desktop.desktop
+          if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+          sudo apt-get remove -y ostrich-desktop
+          test ! -e /usr/bin/ostrich-desktop
+      - name: Over the Electron app on Fedora
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.rpm "$OLD.rpm"
+          docker run --rm -v "$PWD:/w" fedora:41 bash -euxc '
+            dnf install -y /w/old.rpm
+            dnf install -y /w/Ostrich-Linux-99.0.0.rpm
+            rpm -q ostrich-desktop | grep -x "ostrich-desktop-99.0.0-1.x86_64"
+            test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+            test ! -e /opt/Ostrich/resources
+            test "$(cat /opt/Ostrich/package-type)" = rpm
+            if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+            dnf remove -y ostrich-desktop
+            test ! -e /usr/bin/ostrich-desktop'
+      - name: Over the Electron app on Arch
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.pacman "$OLD.pacman"
+          docker run --rm -v "$PWD:/w" archlinux:latest bash -euxc '
+            pacman -Syu --noconfirm
+            pacman -U --noconfirm /w/old.pacman
+            pacman -U --noconfirm /w/Ostrich-Linux-99.0.0.pacman
+            pacman -Q ostrich-desktop | grep -x "ostrich-desktop 99.0.0-1"
+            test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+            test ! -e /opt/Ostrich/resources
+            test "$(cat /opt/Ostrich/package-type)" = pacman
+            if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+            pacman -R --noconfirm ostrich-desktop
+            test ! -e /usr/bin/ostrich-desktop'
+      - name: The AppImage holds the app
+        run: |
+          cd "$RUNNER_TEMP/out"
+          ./Ostrich-Linux-99.0.0.AppImage --appimage-extract > /dev/null
+          cmp squashfs-root/usr/bin/ostrich-desktop "$RUNNER_TEMP/app/ostrich-desktop"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-linux
+          path: ${{ runner.temp }}/out/Ostrich-Linux-99.0.0.*
+          retention-days: 7
+
+  # The Windows installer, run over the Electron app's (the last Electron
+  # release) as its updater runs it, then the app started, then uninstalled.
+  packages-windows:
+    needs: core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ostrich-desktop-Windows
+          path: ${{ runner.temp }}\app
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress; $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          & $nsis -V2 "-DVERSION=99.0.0" "-DPROGRAM=$env:RUNNER_TEMP\app\ostrich-desktop.exe" "-DOUTFILE=$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" apps\native\packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+      - name: Over the Electron app
+        shell: pwsh
+        run: |
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\428914a3-43b0-58b2-9d5a-0b4ed496ffdc"
+          Invoke-WebRequest -OutFile "$env:RUNNER_TEMP\old.exe" https://github.com/Skerpsh/Ostrich_Messenger/releases/download/v1.5.24/Ostrich-Windows-Setup-1.5.24.exe
+          Start-Process -Wait "$env:RUNNER_TEMP\old.exe" -ArgumentList "/S"
+          # Where the Electron app's installer put it (the new one installs there too).
+          $dir = (Get-ItemProperty "HKCU:\Software\428914a3-43b0-58b2-9d5a-0b4ed496ffdc").InstallLocation
+          Write-Host "The Electron app is in $dir"
+          if (!(Test-Path "$dir\resources\app.asar")) { throw "the Electron app did not install" }
+          Get-Process Ostrich -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process -Wait "$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" -ArgumentList "/S", "--updated"
+          if (Test-Path "$dir\resources") { throw "the Electron app's files are still there" }
+          if ((Get-Content "$dir\package-type") -ne "windows") { throw "no package-type" }
+          if ((Get-ItemProperty $key).DisplayVersion -ne "99.0.0") { throw "the uninstall entry was not updated" }
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Ostrich.lnk")) { throw "no Start menu shortcut" }
+          $app = Start-Process "$dir\Ostrich.exe" -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { throw "the app quit at start (exit code $($app.ExitCode))" }
+          Stop-Process -Id $app.Id -Force
+          Start-Process -Wait "$dir\Uninstall Ostrich.exe" -ArgumentList "/S", "_?=$dir"
+          if (Test-Path "$dir\Ostrich.exe") { throw "the uninstaller left the app" }
+          if (Test-Path $key) { throw "the uninstaller left the uninstall entry" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-windows
+          path: ${{ runner.temp }}\Ostrich-Windows-Setup-99.0.0.exe
+          retention-days: 7
+
+  # The core against the real server: two accounts register, log in, open a
+  # chat and exchange an encrypted message and file over HTTP and the
+  # websocket.
+  core-server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_USER: ostrich
+          POSTGRES_PASSWORD: ostrich
+          POSTGRES_DB: ostrich
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_NAME: ostrich
+      DB_USER: ostrich
+      DB_PASSWORD: ostrich
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/server/package-lock.json
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - working-directory: apps/server
+        run: |
+          export ATTACHMENTS_DIR="$RUNNER_TEMP/attachments"
+          npm ci
+          npm run db:migrate
+          (npx tsx src/server.ts > "$RUNNER_TEMP/server.log" 2>&1 &)
+          for i in $(seq 30); do curl -sf http://localhost:3000/api/health && break; sleep 1; done
+      - working-directory: apps/native
+        run: OSTRICH_E2E_SERVER=http://localhost:3000 cargo test --locked --test server_e2e -- --nocapture
+      - if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
