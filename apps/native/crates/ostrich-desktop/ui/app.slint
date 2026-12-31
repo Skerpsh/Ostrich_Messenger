@@ -208,6 +208,8 @@ export struct MessageItem {
     entry-detail: string,
     entry-note: string,
     entry-missed: bool,
+    // Chosen with others (Talk.chosen-count).
+    chosen: bool,
     // The preview of its link, made by the sender's phone: the site, title,
     // description and picture (height over width).
     link-url: string,
@@ -300,6 +302,16 @@ export struct ChatChoice {
 
 // Replying and forwarding.
 export global Talk {
+    // Messages chosen together: how many, and what can be done with them.
+    in property <int> chosen-count;
+    in property <bool> can-forward-chosen;
+    in property <bool> can-delete-chosen;
+    // Delete asks once more.
+    in-out property <bool> confirm-delete;
+    callback choose(string);
+    callback stop-choosing();
+    // "copy", "forward" or "delete".
+    callback chosen-action(string);
     // The open chat is an anonymous room.
     in property <bool> room;
     // The message being answered, as the composer shows it.
@@ -2450,13 +2462,34 @@ component Bubble inherits VerticalLayout {
         }
     }
     if !message.system: row := TouchArea {
+        // Choosing messages: its row is marked, and a click on it (over
+        // the bubble's own links and menu) picks it.
+        if Talk.chosen-count > 0: Rectangle {
+            x: -root.inset;
+            width: parent.width + 2 * root.inset;
+            background: message.chosen ? Theme.accent-soft : transparent;
+        }
+        if Talk.chosen-count > 0: Rectangle {
+            x: 0;
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            border-width: message.chosen ? 0 : 2px;
+            border-color: Theme.muted;
+            background: message.chosen ? Theme.accent : transparent;
+            accessible-role: checkbox;
+            accessible-checked: message.chosen;
+            accessible-label: "Choose the message";
+            if message.chosen: Icon { text: Ic.checkmark; size: 15px; color: Theme.on-accent; }
+        }
         HorizontalLayout {
             alignment: root.mine ? end : start;
-            padding-left: root.mine ? 48px : 0;
+            padding-left: root.mine ? 48px : Talk.chosen-count > 0 ? 34px : 0;
             padding-right: root.mine ? 0 : 48px;
             padding-top: message.day != "" ? 10px : 0;
             spacing: 4px;
-            if root.mine && row.has-hover: HoverReply { clicked => { root.action("Reply", message.id); } }
+            if root.mine && row.has-hover && Talk.chosen-count == 0: HoverReply { clicked => { root.action("Reply", message.id); } }
             Rectangle {
                 max-width: root.bubble-max;
                 Rectangle {
@@ -2493,6 +2526,10 @@ component Bubble inherits VerticalLayout {
                             MenuItem {
                                 title: "Copy";
                                 activated => { root.action("Copy", message.id); }
+                            }
+                            MenuItem {
+                                title: "Select";
+                                activated => { root.action("Select", message.id); }
                             }
                             if message.status != "sending" && message.status != "failed": MenuItem {
                                 title: "What the server sees";
@@ -2852,7 +2889,13 @@ component Bubble inherits VerticalLayout {
                     }
                 }
             }
-            if !root.mine && row.has-hover: HoverReply { clicked => { root.action("Reply", message.id); } }
+            if !root.mine && row.has-hover && Talk.chosen-count == 0: HoverReply { clicked => { root.action("Reply", message.id); } }
+        }
+        if Talk.chosen-count > 0: TouchArea {
+            x: -root.inset;
+            width: parent.width + 2 * root.inset;
+            mouse-cursor: pointer;
+            clicked => { Talk.choose(message.id); }
         }
     }
 }
@@ -6758,6 +6801,10 @@ component ChatScreen inherits Rectangle {
         }
         if (event.text == Key.Escape) {
             // One thing at a time, the one opened last.
+            if (Groups.overlay == "" && Talk.chosen-count > 0) {
+                Talk.stop-choosing();
+                return true;
+            }
             if (Groups.overlay != "") {
                 Groups.overlay = "";
             } else if (root.editing != "") {
@@ -7194,6 +7241,76 @@ component ChatScreen inherits Rectangle {
                         y: parent.height - 1px;
                         height: 1px;
                         background: Theme.line;
+                    }
+                    // Over it while messages are chosen: what to do with them.
+                    if Talk.chosen-count > 0: Rectangle {
+                        z: 5;
+                        background: Theme.surface;
+                        Rectangle {
+                            y: parent.height - 1px;
+                            height: 1px;
+                            background: Theme.line;
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 8px;
+                            spacing: 6px;
+                            alignment: stretch;
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Ic.close;
+                                label: "Stop choosing";
+                                clicked => { Talk.stop-choosing(); }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: Talk.chosen-count + " selected";
+                                color: Theme.text;
+                                font-size: 17px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Ic.copy-outline;
+                                label: "Copy";
+                                clicked => { Talk.chosen-action("copy"); }
+                            }
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Ic.arrow-redo-outline;
+                                label: "Forward";
+                                enabled: Talk.can-forward-chosen;
+                                clicked => { Talk.chosen-action("forward"); }
+                            }
+                            if Talk.can-delete-chosen && !Talk.confirm-delete: IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Ic.trash-outline;
+                                label: "Delete";
+                                tint: Theme.danger;
+                                clicked => { Talk.confirm-delete = true; }
+                            }
+                            if Talk.can-delete-chosen && Talk.confirm-delete: Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                height: 36px;
+                                width: confirm-text.preferred-width + 24px;
+                                border-radius: 18px;
+                                background: confirm-touch.has-hover ? Theme.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: confirm-text.text;
+                                accessible-action-default => { Talk.chosen-action("delete"); }
+                                confirm-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Talk.chosen-action("delete"); }
+                                }
+                                confirm-text := Text {
+                                    text: "Delete " + Talk.chosen-count + " for everyone?";
+                                    color: Theme.danger;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
                     }
                     HorizontalLayout {
                         padding-left: 10px;

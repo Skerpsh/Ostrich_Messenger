@@ -6,6 +6,7 @@ mod avatars;
 mod cache;
 mod calls;
 mod chat_menu;
+mod choosing;
 mod devices;
 mod disappear;
 mod drafts;
@@ -121,7 +122,9 @@ struct State {
     recorder: Option<crate::voice::Recorder>,
     /// The message the next one answers, and the one being forwarded.
     replying: Option<String>,
-    forwarding: Option<String>,
+    forwarding: Vec<String>,
+    // Messages chosen together (copy, forward or delete them at once).
+    chosen: Vec<String>,
     /// Unsent text per chat, and a counter to save it once typing pauses.
     drafts: HashMap<String, String>,
     drafts_generation: u64,
@@ -391,6 +394,7 @@ impl Controller {
         self.wire_files(w);
         self.wire_voice(w);
         self.wire_talk(w);
+        self.wire_choosing(w);
         self.wire_search(w);
         self.wire_devices(w);
         self.wire_recovery(w);
@@ -1011,6 +1015,7 @@ impl Controller {
             let mut s = self.state.lock().unwrap();
             let previous = s.open.replace(id.clone());
             s.messages.clear();
+            s.chosen.clear();
             s.editing = None;
             s.page_loaded = false;
             s.has_more = false;
@@ -1324,6 +1329,9 @@ impl Controller {
                     .collect();
                 let messages: Vec<&ostrich_core::api::Message> = all.iter().map(|(m, _)| *m).collect();
                 view::group_rows(&messages, &mut items);
+                for item in &mut items {
+                    item.chosen = s.chosen.iter().any(|id| item.id == id.as_str());
+                }
                 let row = focus_id.as_ref().and_then(|id| items.iter().position(|m| m.id == id.as_str()));
                 let has_more = s.has_more;
                 // Found: shown; not loaded yet: older pages, up to a point.
@@ -1665,7 +1673,8 @@ impl Controller {
             "Reply" => self.reply_to(&id),
             "Pin" => self.pin(Some(id)),
             "Unpin" => self.pin(None),
-            "Forward" => self.choose_forward(&id),
+            "Forward" => self.choose_forward(vec![id]),
+            "Select" => self.toggle_chosen(&id),
             "Server view" => self.open_server_view(Some(id)),
             "Report" => self.report(&id),
             other => {

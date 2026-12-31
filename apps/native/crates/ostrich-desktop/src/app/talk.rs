@@ -4,9 +4,10 @@ use ostrich_core::api::{Chat, Reaction};
 use ostrich_core::payload::Payload;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use super::{Controller, error_text};
+use super::{Account, Controller, error_text};
 use crate::view;
 use crate::{AppWindow, ChatChoice, Groups, Talk};
+use std::sync::Arc;
 
 impl Controller {
     pub(super) fn wire_talk(&self, w: &AppWindow) {
@@ -229,13 +230,13 @@ impl Controller {
         self.render_messages(false);
     }
 
-    /// Asks where to forward a message.
-    pub(super) fn choose_forward(&self, id: &str) {
+    /// Asks where to forward messages.
+    pub(super) fn choose_forward(&self, ids: Vec<String>) {
         // Opened with the duress PIN, only the safe chats are offered.
         let filter = self.shown_filter();
         let targets = {
             let mut s = self.state.lock().unwrap();
-            s.forwarding = Some(id.to_owned());
+            s.forwarding = ids;
             let Some(me) = s.me() else { return };
             let targets: Vec<(String, String)> = s
                 .chats
@@ -269,39 +270,67 @@ impl Controller {
         let Some(username) = self.window.upgrade().map(|w| w.get_username().to_string()) else {
             return;
         };
-        let (payload, from, target): (Payload, String, Chat) = {
+        let (list, target): (Vec<(Payload, String)>, Chat) = {
             let mut s = self.state.lock().unwrap();
-            let Some(id) = s.forwarding.take() else { return };
+            let ids = std::mem::take(&mut s.forwarding);
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
-            let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
-            let Some(p) = view::payload_of(&me, chat, m) else { return };
-            let me = me.in_chat(chat);
             let Some(target) = s.chats.iter().find(|c| c.id == target_id).cloned() else {
                 return;
             };
-            let from = if !p.forwarded_from.is_empty() {
-                p.forwarded_from.clone()
-            } else if m.sender_id == me.id {
-                username
-            } else if chat.kind == "direct" {
-                chat.username.clone()
-            } else {
-                m.sender_username.clone()
-            };
-            (p, from, target)
+            let me_in = me.in_chat(chat);
+            // In the chat's order, whatever order they were chosen in.
+            let list = s
+                .messages
+                .iter()
+                .filter(|m| ids.contains(&m.id))
+                .filter_map(|m| {
+                    let p = view::payload_of(&me, chat, m)?;
+                    let from = if !p.forwarded_from.is_empty() {
+                        p.forwarded_from.clone()
+                    } else if m.sender_id == me_in.id {
+                        username.clone()
+                    } else if chat.kind == "direct" {
+                        chat.username.clone()
+                    } else {
+                        m.sender_username.clone()
+                    };
+                    Some((p, from))
+                })
+                .collect();
+            (list, target)
         };
-        if payload.sealed.is_some() {
+        if list.iter().any(|(p, _)| p.sealed.is_some()) {
             return self.ui(|w| w.set_status("A sealed letter can be forwarded once it opens".into()));
         }
         let c = self.clone();
         self.rt.spawn(async move {
+            for (payload, from) in list {
+                if !c.forward_one(&acc, &target, payload, from).await {
+                    return;
+                }
+            }
+            let title = target.username.clone();
+            let line = if title.is_empty() {
+                "Forwarded".to_owned()
+            } else {
+                format!("Forwarded to @{title}")
+            };
+            c.ui(move |w| w.set_status(line.into()));
+        });
+    }
+
+    /// Sends one message again; false (and says why) if its files fail.
+    async fn forward_one(&self, acc: &Arc<Account>, target: &Chat, payload: Payload, from: String) -> bool {
+        let c = self;
+        {
             let mut attachments = Vec::with_capacity(payload.attachments.len());
             for a in &payload.attachments {
                 match acc.client.copy_attachment(&a.id).await {
                     Ok(id) => attachments.push(ostrich_core::payload::Attachment { id, ..a.clone() }),
                     Err(e) => {
                         let t = format!("Failed to forward the files: {}", error_text(&e));
-                        return c.ui(move |w| w.set_status(t.into()));
+                        c.ui(move |w| w.set_status(t.into()));
+                        return false;
                     }
                 }
             }
@@ -313,10 +342,9 @@ impl Controller {
             {
                 l.image = Some(ostrich_core::payload::Attachment { id, ..image });
             }
-            let title = target.username.clone();
             c.send_payload(
-                acc,
-                target,
+                acc.clone(),
+                target.clone(),
                 Payload {
                     text: payload.text,
                     forwarded_from: from,
@@ -326,12 +354,7 @@ impl Controller {
                 },
                 None,
             );
-            let line = if title.is_empty() {
-                "Forwarded".to_owned()
-            } else {
-                format!("Forwarded to @{title}")
-            };
-            c.ui(move |w| w.set_status(line.into()));
-        });
+            true
+        }
     }
 }

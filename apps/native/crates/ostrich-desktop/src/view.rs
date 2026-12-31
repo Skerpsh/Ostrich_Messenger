@@ -128,6 +128,8 @@ pub fn message_item(
         editable: shown.editable,
         system: shown.system,
         look: shown.look,
+        // Set by the chat (choosing messages).
+        chosen: false,
         link_url: shown.link.as_ref().map(|l| l.url.clone()).unwrap_or_default().into(),
         link_site: shown.link.as_ref().map(ostrich_core::show::link_site).unwrap_or_default().into(),
         link_title: shown.link.as_ref().map(|l| l.title.clone()).unwrap_or_default().into(),
