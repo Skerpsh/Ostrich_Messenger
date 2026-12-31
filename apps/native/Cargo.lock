@@ -5346,6 +5346,7 @@ dependencies = [
  "ostrich-core",
  "qrcode",
  "ratatui",
+ "reqwest 0.13.6",
  "secret-service",
  "serde",
  "serde_json",

@@ -78,6 +78,50 @@ jobs:
       - run: cargo clippy --all-targets --locked -p ostrich-core -p ostrich-cli -- -D warnings
       - run: cargo test --locked -p ostrich-core -p ostrich-cli
 
+  # The CLI as the release would ship it, for every system the Go CLI was
+  # released for, under the Go CLI's file names (which the self-update
+  # looks for): static on Linux (musl), and run once where it can. Kept for
+  # a week; nothing is published (release.yml still ships the Go CLI).
+  cli-builds:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: ostrich-linux-amd64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: ostrich-linux-arm64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, file: ostrich-darwin-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, file: ostrich-darwin-amd64, cross: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, file: ostrich-windows-amd64.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked -p ostrich-cli --target ${{ matrix.target }}
+      - name: Name it as the release does
+        run: |
+          mkdir -p dist
+          ext=""
+          [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          cp "target/${{ matrix.target }}/release/ostrich$ext" "dist/${{ matrix.file }}"
+      - if: ${{ !matrix.cross }}
+        run: dist/${{ matrix.file }} --version
+      - if: runner.os == 'Linux'
+        run: file dist/${{ matrix.file }} | grep -q 'static'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.file }}
+          path: apps/native/dist/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+
   # The Linux packages, installed over the Electron app's (the last
   # Electron release) on Ubuntu, Fedora and Arch, then removed. Version
   # 99.0.0 only to be newer; nothing here is published.
