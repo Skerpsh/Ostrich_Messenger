@@ -318,6 +318,21 @@ export global Disappear {
     callback cancel();
 }
 
+// The emoji picker over the composer.
+export struct EmojiRow {
+    items: [string],
+}
+
+export global Emoji {
+    in-out property <bool> open;
+    // The categories' icons: the recent ones first.
+    in property <[string]> tabs;
+    in-out property <int> tab;
+    in property <[EmojiRow]> rows;
+    callback show(int);
+    callback pick(string);
+}
+
 // Anonymous rooms: the list and entering under a name.
 export struct RoomItem {
     id: string,
@@ -2499,6 +2514,50 @@ component ChatScreen inherits Rectangle {
                             clicked => { Files.stop-record(true); }
                         }
                     }
+                    if Emoji.open: Rectangle {
+                        height: 230px;
+                        background: Theme.panel;
+                        border-radius: 10px;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                alignment: start;
+                                for icon[i] in Emoji.tabs: Rectangle {
+                                    width: 34px;
+                                    height: 30px;
+                                    border-radius: 6px;
+                                    background: i == Emoji.tab ? Theme.accent-soft : tab-touch.has-hover ? Theme.hover : transparent;
+                                    accessible-role: tab;
+                                    accessible-label: icon;
+                                    tab-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Emoji.tab = i; Emoji.show(i); }
+                                    }
+                                    Text { text: icon; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                            ListView {
+                                for row in Emoji.rows: HorizontalLayout {
+                                    alignment: start;
+                                    height: 34px;
+                                    for e in row.items: Rectangle {
+                                        width: 34px;
+                                        border-radius: 6px;
+                                        background: e-touch.has-hover ? Theme.hover : transparent;
+                                        accessible-role: button;
+                                        accessible-label: e;
+                                        e-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { Emoji.pick(e); }
+                                        }
+                                        Text { text: e; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if !Files.recording: HorizontalLayout {
                         spacing: 8px;
                         if root.editing == "": Rectangle {
@@ -2537,6 +2596,29 @@ component ChatScreen inherits Rectangle {
                             }
                             Text {
                                 text: "🔒";
+                                font-size: 18px;
+                            }
+                        }
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 20px;
+                            background: emoji-touch.has-hover || Emoji.open ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: "Emoji";
+                            accessible-action-default => { Emoji.open = !Emoji.open; }
+                            emoji-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Emoji.open = !Emoji.open;
+                                    if (Emoji.open) {
+                                        Emoji.show(Emoji.tab);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "😀";
                                 font-size: 18px;
                             }
                         }
