@@ -317,6 +317,9 @@ export global Prefs {
     callback set-notify(bool, bool);
     // Settings → Appearance: "s", "m", "l" or "xl"; the chats list; pure black.
     callback set-look-prefs(string, string, bool);
+    // Settings → Appearance → sync with the account's other devices.
+    in property <bool> sync-on;
+    callback set-sync(bool);
     // One's profile link (scanned or opened, it starts a chat) and help.
     in property <string> profile-link;
     in property <image> profile-qr;
@@ -2322,6 +2325,14 @@ component SettingsDialog inherits Dialog {
                     text: "Pure black";
                     checked: Theme.pure-black;
                     toggled => { Prefs.set-look-prefs("", Theme.density, self.checked); }
+                }
+                Switch {
+                    text: "Sync across devices";
+                    checked: Prefs.sync-on;
+                    toggled => { Prefs.set-sync(self.checked); }
+                }
+                Note {
+                    text: "The theme, accent, wallpapers (not photos), text size and the chats list, also each chat's own look. Encrypted on this device: the server cannot read them. Turn it on on each device that should share them.";
                 }
 
                 SectionTitle { text: "Notifications"; }

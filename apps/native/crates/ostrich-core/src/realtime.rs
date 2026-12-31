@@ -68,7 +68,10 @@ pub enum Event {
     ChatDeleted {
         chat_id: String,
     },
-    SettingsChanged,
+    /// Another device saved the synced settings: their new version.
+    SettingsChanged {
+        version: String,
+    },
     /// "If I disappear" changed on another device, or a warning was sent.
     Disappear,
     /// A contact's username or profile picture changed.
@@ -181,7 +184,9 @@ pub fn parse_event(text: &str) -> Option<Event> {
         },
         "chats_changed" => Event::ChatsChanged,
         "chat_deleted" => Event::ChatDeleted { chat_id: raw.chat_id },
-        "settings_changed" => Event::SettingsChanged,
+        "settings_changed" => Event::SettingsChanged {
+            version: crate::api::version_of(&value["updatedAt"]),
+        },
         "disappear" => Event::Disappear,
         "profile" => Event::Profile {
             user_id: raw.user_id,

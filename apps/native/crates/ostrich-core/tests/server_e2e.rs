@@ -233,13 +233,14 @@ async fn two_accounts_talk_end_to_end() {
     ws.close().await;
 
     // Synced settings: only this account's devices can read them.
-    a.save_synced_settings(r#"{"v":1,"look":{"theme":"dark"}}"#, &alice.private_key, &alice.user.id)
+    let version = a
+        .save_synced_settings(r#"{"v":1,"look":{"theme":"dark"}}"#, &alice.private_key, &alice.user.id)
         .await
         .unwrap();
-    assert_eq!(
-        a.synced_settings(&alice.private_key, &alice.user.id).await.unwrap().as_deref(),
-        Some(r#"{"v":1,"look":{"theme":"dark"}}"#)
-    );
+    assert!(!version.is_empty());
+    let synced = a.synced_settings(&alice.private_key, &alice.user.id).await.unwrap().unwrap();
+    assert_eq!(synced.plain, r#"{"v":1,"look":{"theme":"dark"}}"#);
+    assert_eq!(synced.version, version);
 
     // Logged out: the token no longer works.
     b.logout().await.unwrap();

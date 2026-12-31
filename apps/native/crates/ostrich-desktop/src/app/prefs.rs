@@ -83,6 +83,7 @@ impl Controller {
             if let Some(w) = c.window.upgrade() {
                 set_prefs(&w, &LookPrefs::read(&value));
             }
+            c.look_changed();
         });
     }
 
@@ -96,6 +97,7 @@ impl Controller {
 
     pub(super) fn apply_prefs(&self, w: &AppWindow) {
         set_prefs(w, &LookPrefs::read(&self.personalization()));
+        self.render_sync(w);
     }
 }
 

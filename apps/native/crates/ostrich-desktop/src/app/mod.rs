@@ -22,6 +22,7 @@ mod rooms;
 mod search;
 mod server_view;
 mod settings;
+mod sync;
 mod talk;
 mod voice;
 
@@ -152,6 +153,7 @@ struct State {
     left: Option<disappear::LeftDraft>,
     /// The accent and wallpapers.
     look: looks::Kept,
+    sync: sync::SyncState,
     left_targets: Vec<String>,
     /// Profile pictures being fetched or fetched.
     avatars_asked: HashSet<String>,
@@ -318,6 +320,7 @@ impl Controller {
         self.wire_account(w);
         self.wire_invites(w);
         self.wire_prefs(w);
+        self.wire_sync(w);
         self.wire_server_view(w);
         self.wire_files(w);
         self.wire_voice(w);
@@ -716,6 +719,7 @@ impl Controller {
         set_dark(&w, dark);
         let _ = self.store.write(THEME_KEY, if dark { b"dark" } else { b"light" });
         self.apply_look_now(&w);
+        self.look_changed();
     }
 
     // --- chats ---
@@ -1672,8 +1676,9 @@ impl Controller {
                     c.open_chat(open);
                 }
                 c.reload_chats().await;
-                // Back online: what waited goes.
+                // Back online: what waited goes, and what changed elsewhere comes.
                 c.flush_outbox();
+                c.sync_now();
                 loop {
                     tokio::select! {
                         event = conn.next_event() => match event {
@@ -1851,6 +1856,7 @@ impl Controller {
             }
             Event::Call(event) => self.call_event(event).await,
             Event::Disappear => self.load_disappear(),
+            Event::SettingsChanged { version } => self.settings_changed(version).await,
             Event::Profile {
                 user_id,
                 username,
