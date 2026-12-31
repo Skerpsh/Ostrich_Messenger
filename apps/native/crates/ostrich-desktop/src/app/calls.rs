@@ -11,6 +11,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+/// How a video call shows both videos: "pip" or "split".
+const LAYOUT_KEY: &str = "ostrich-call-layout";
+
 use ostrich_core::api::Chat;
 use ostrich_core::calls::{self, CallCommand, CallEvent, Candidate, Phrase, Signal};
 use ostrich_core::payload::{CallEntry, CallOutcome, Payload};
@@ -160,6 +163,12 @@ impl Controller {
         g.on_toggle_camera(move || c.to_call(Input::ToggleCamera));
         let c = self.clone();
         g.on_pick(move |i| c.to_call(Input::Pick(usize::try_from(i).ok())));
+        // Side by side or picture in picture, kept as the apps keep it.
+        g.set_split(self.store.read_string(LAYOUT_KEY).as_deref() == Some("split"));
+        let c = self.clone();
+        g.on_set_split(move |split| {
+            let _ = c.store.write(LAYOUT_KEY, if split { b"split" } else { b"pip" });
+        });
     }
 
     /// Tor mode: calls cannot go through Tor (WebRTC sends audio and video

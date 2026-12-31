@@ -669,6 +669,9 @@ export global Call {
     // The call screen is hidden (a pill brings it back).
     in-out property <bool> minimized;
     in-out property <bool> handshake-open;
+    // Both videos side by side, not one in a corner of the other.
+    in-out property <bool> split;
+    callback set-split(bool);
     callback start(bool);
     callback accept(bool);
     callback decline();
@@ -1787,6 +1790,7 @@ component PinKey inherits Rectangle {
     height: 76px;
     border-radius: 38px;
     background: root.erase ? transparent : touch.pressed || touch.has-hover ? Theme.hover : Theme.panel-alt;
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.erase ? "Erase" : root.label;
     accessible-action-default => { root.clicked(); }
@@ -2066,6 +2070,7 @@ component ChatRow inherits Rectangle {
     height: root.avatar + (Theme.density == "comfortable" ? 18px : 10px);
     border-radius: 14px;
     background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     accessible-role: list-item;
     accessible-label: (chat.kind == "direct" ? "Chat with " : "") + chat.title + (chat.pinned ? ", pinned" : "") + (chat.muted ? ", muted" : "") + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + (chat.draft ? "Draft: " : "") + chat.prefix + chat.preview;
     accessible-action-default => { root.clicked(); }
@@ -2779,13 +2784,25 @@ component Dialog inherits Rectangle {
     in property <length> spacing: 10px;
     // The overlay shown again when this one closes ("": none).
     in property <string> back-to;
+    // Fades in, the card rising a little (ui/appear.tsx in the apps).
+    property <bool> open;
+    // After the first frame, so that the change is animated.
+    Timer {
+        interval: 1ms;
+        running: !root.open;
+        triggered => { root.open = true; }
+    }
     background: #00000073;
+    opacity: self.open ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
     TouchArea {
         clicked => { Groups.overlay = root.back-to; }
     }
     card := Rectangle {
         width: min(root.card-width, root.width - 48px);
         height: min(root.height - 48px, content.preferred-height);
+        y: (root.height - self.height) / 2 + (root.open ? 0px : 16px);
+        animate y { duration: 200ms; easing: ease-out; }
         background: Theme.panel;
         border-radius: 18px;
         drop-shadow-blur: 30px;
@@ -2821,6 +2838,15 @@ component Note inherits Text {
 // "Link a device" (features/devices/link-device.tsx): the other device's
 // login code read with the camera, a picture or its text, then a question.
 component LinkDeviceDialog inherits Rectangle {
+    property <bool> open;
+    // After the first frame, so that the change is animated.
+    Timer {
+        interval: 1ms;
+        running: !root.open;
+        triggered => { root.open = true; }
+    }
+    opacity: self.open ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
     background: #00000073;
     TouchArea {
         clicked => {
@@ -2832,6 +2858,8 @@ component LinkDeviceDialog inherits Rectangle {
     Rectangle {
         width: min(420px, root.width - 48px);
         height: min(root.height - 48px, content.preferred-height);
+        y: (root.height - self.height) / 2 + (root.open ? 0px : 16px);
+        animate y { duration: 200ms; easing: ease-out; }
         background: Theme.panel;
         border-radius: 18px;
         drop-shadow-blur: 30px;
@@ -3136,6 +3164,7 @@ component ForwardDialog inherits Dialog {
                 height: 40px;
                 border-radius: 8px;
                 background: touch.has-hover ? Theme.hover : transparent;
+                animate background { duration: 120ms; }
                 accessible-role: button;
                 accessible-label: "Forward to " + target.title;
                 accessible-action-default => { Talk.forward-to(target.id); }
@@ -3647,6 +3676,7 @@ component Chip inherits Rectangle {
     min-width: label.preferred-width + 20px;
     border-radius: 15px;
     background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.panel-alt;
+    animate background { duration: 120ms; }
     accessible-role: radio-button;
     accessible-checked: selected;
     accessible-label: root.text;
@@ -4029,6 +4059,7 @@ component SettingsRow inherits Rectangle {
     callback clicked();
     min-height: 52px;
     background: touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
@@ -4161,6 +4192,15 @@ component Toggle inherits HorizontalLayout {
 // A message "If I disappear" sends (features/disappear/disappear-editor.tsx),
 // over the settings.
 component DisappearEditor inherits Rectangle {
+    property <bool> open;
+    // After the first frame, so that the change is animated.
+    Timer {
+        interval: 1ms;
+        running: !root.open;
+        triggered => { root.open = true; }
+    }
+    opacity: self.open ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
     background: #00000073;
     TouchArea {
         clicked => { Disappear.cancel(); }
@@ -4168,6 +4208,8 @@ component DisappearEditor inherits Rectangle {
     Rectangle {
         width: min(460px, root.width - 48px);
         height: min(root.height * 0.92, body.preferred-height);
+        y: (root.height - self.height) / 2 + (root.open ? 0px : 16px);
+        animate y { duration: 200ms; easing: ease-out; }
         background: Theme.panel;
         border-radius: 18px;
         drop-shadow-blur: 30px;
@@ -4188,6 +4230,7 @@ component DisappearEditor inherits Rectangle {
                         height: i > 0 ? 48px : 0;
                         border-radius: 12px;
                         background: Disappear.target == i ? Theme.accent-soft : target-touch.has-hover ? Theme.hover : transparent;
+                        animate background { duration: 120ms; }
                         accessible-role: button;
                         accessible-label: target.title;
                         accessible-action-default => { Disappear.target = i; Disappear.picking = false; }
@@ -4228,6 +4271,7 @@ component DisappearEditor inherits Rectangle {
                     height: 44px;
                     border-radius: 12px;
                     background: to-touch.has-hover ? Theme.hover : Theme.panel-alt;
+                    animate background { duration: 120ms; }
                     accessible-role: button;
                     accessible-label: Disappear.target > 0 ? "To " + Disappear.targets[Disappear.target].title : "Choose whom it goes to";
                     accessible-action-default => { Disappear.picking = true; }
@@ -5397,6 +5441,7 @@ component SettingsPane inherits Rectangle {
                                     Rectangle {
                                         height: 56px;
                                         background: pick-touch.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
                                         accessible-role: checkbox;
                                         accessible-checked: chat.picked;
                                         accessible-label: chat.title;
@@ -5452,6 +5497,7 @@ component SettingsPane inherits Rectangle {
                                         property <bool> chosen: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
                                         height: 56px;
                                         background: alert-touch.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
                                         accessible-role: button;
                                         accessible-label: chat.title;
                                         accessible-action-default => { root.alert-chat = chat.id; }
@@ -5661,6 +5707,7 @@ component SettingsPane inherits Rectangle {
                                     if i > 0: SettingsDivider { }
                                     Rectangle {
                                         background: guardian-touch.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
                                         accessible-role: checkbox;
                                         accessible-checked: person.picked;
                                         accessible-label: person.title;
@@ -5822,6 +5869,7 @@ component SettingsPane inherits Rectangle {
                                     if i > 0: SettingsDivider { }
                                     Rectangle {
                                         background: left-touch.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
                                         accessible-role: button;
                                         accessible-label: left.title;
                                         accessible-action-default => { Disappear.edit(left.id); }
@@ -6211,6 +6259,7 @@ component WelcomeStep inherits Rectangle {
     callback clicked();
     min-height: 64px;
     background: touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.title + ". " + root.text;
     accessible-action-default => { root.clicked(); }
@@ -6811,6 +6860,7 @@ component ChatScreen inherits Rectangle {
                                 height: 62px;
                                 border-radius: 14px;
                                 background: match-touch.has-hover ? Theme.hover : transparent;
+                                animate background { duration: 120ms; }
                                 accessible-role: list-item;
                                 accessible-label: found.title + ": " + found.text;
                                 accessible-action-default => { Find.open(found.chat-id, found.message-id); }
@@ -7174,6 +7224,7 @@ component ChatScreen inherits Rectangle {
                                 height: 26px;
                                 border-radius: 13px;
                                 background: mention-touch.has-hover ? Theme.hover : Theme.panel-alt;
+                                animate background { duration: 120ms; }
                                 accessible-role: button;
                                 accessible-label: "Mention @" + name;
                                 accessible-action-default => { Talk.mention(name); }
@@ -7326,6 +7377,7 @@ component ChatScreen inherits Rectangle {
                                         height: 30px;
                                         border-radius: 6px;
                                         background: i == Emoji.tab ? Theme.chat-accent-soft : tab-touch.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
                                         accessible-role: tab;
                                         accessible-label: icon;
                                         tab-touch := TouchArea {
@@ -7343,6 +7395,7 @@ component ChatScreen inherits Rectangle {
                                             width: 34px;
                                             border-radius: 6px;
                                             background: e-touch.has-hover ? Theme.hover : transparent;
+                                            animate background { duration: 120ms; }
                                             accessible-role: button;
                                             accessible-label: e;
                                             e-touch := TouchArea {
@@ -7721,6 +7774,7 @@ component ChoiceRow inherits Rectangle {
     callback clicked();
     border-radius: 12px;
     background: touch.pressed || touch.has-hover ? Theme.hover : Theme.panel-alt;
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.phrase.text;
     accessible-action-default => { root.clicked(); }
@@ -7928,6 +7982,14 @@ component CallScreen inherits Rectangle {
     property <bool> live: Call.phase == "active" || Call.phase == "reconnecting";
     property <bool> ringing: Call.phase == "outgoing" || Call.phase == "incoming";
     background: #0000008c;
+    property <bool> open;
+    Timer {
+        interval: 1ms;
+        running: !root.open;
+        triggered => { root.open = true; }
+    }
+    opacity: self.open ? 1 : 0;
+    animate opacity { duration: 180ms; easing: ease-out; }
     // Clicks do not reach the chats below.
     TouchArea { }
     FocusScope {
@@ -8045,9 +8107,19 @@ component CallScreen inherits Rectangle {
         }
     }
 
-    // With video: the other side's picture fills a bigger card, this side's
-    // floats in a corner, the rest over them.
-    if root.videos: Rectangle {
+    // With video (features/calls/call-screen.tsx): the other side's picture
+    // fills a bigger card and this side's floats in a corner (it can be
+    // dragged to another one; a click swaps them), or both side by side.
+    // The rest floats over them and hides after a while in a call; a click
+    // brings it back.
+    if root.videos: card := Rectangle {
+        property <bool> both: Call.camera && Call.peer-camera;
+        property <bool> split: self.both && Call.split;
+        property <bool> swapped;
+        property <bool> shown: true;
+        property <bool> auto-hide: Call.peer-camera && root.live && !Call.handshake-open;
+        property <bool> overlays: self.shown || !self.auto-hide;
+        property <bool> big-is-local: !Call.peer-camera || (self.both && self.swapped);
         width: min(1000px, root.width - 48px);
         height: min(760px, root.height - 48px);
         background: #000000;
@@ -8055,27 +8127,70 @@ component CallScreen inherits Rectangle {
         border-width: 1px;
         border-color: Theme.line;
         clip: true;
-        if Call.peer-camera: Image {
+        Timer {
+            interval: 4s;
+            running: card.auto-hide && card.shown;
+            triggered => { card.shown = false; }
+        }
+        // A click on the videos shows or hides the rest.
+        TouchArea {
+            clicked => { card.shown = !card.shown; }
+        }
+        // One big.
+        if !card.split: Image {
             width: parent.width;
             height: parent.height;
-            source: Call.remote;
-            image-fit: contain;
+            source: card.big-is-local ? Call.local : Call.remote;
+            image-fit: card.big-is-local ? cover : contain;
             accessible-role: image;
-            accessible-label: "@" + Call.peer + "'s video";
+            accessible-label: card.big-is-local ? "Your camera" : "@" + Call.peer + "'s video";
         }
-        // Only this side's camera: it fills the card instead.
-        if Call.camera && !Call.peer-camera: Image {
-            width: parent.width;
-            height: parent.height;
-            source: Call.local;
-            image-fit: cover;
-            accessible-role: image;
-            accessible-label: "Your camera";
+        // Side by side: in a row when the card is wide.
+        if card.split: Rectangle {
+            property <bool> in-row: card.width > card.height;
+            property <length> cell-w: self.in-row ? (card.width - 2px) / 2 : card.width;
+            property <length> cell-h: self.in-row ? card.height : (card.height - 2px) / 2;
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.cell-w;
+                height: parent.cell-h;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Call.remote;
+                    image-fit: cover;
+                    accessible-role: image;
+                    accessible-label: "@" + Call.peer + "'s video";
+                }
+            }
+            Rectangle {
+                x: parent.in-row ? parent.cell-w + 2px : 0;
+                y: parent.in-row ? 0 : parent.cell-h + 2px;
+                width: parent.cell-w;
+                height: parent.cell-h;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Call.local;
+                    image-fit: cover;
+                    accessible-role: image;
+                    accessible-label: "Your camera";
+                }
+            }
         }
-        if Call.camera && Call.peer-camera: Rectangle {
+        // The small one, in a corner, clear of the name and the buttons.
+        if card.both && !card.split: floating := Rectangle {
             property <length> w: clamp(parent.width * 0.28, 96px, 200px);
-            x: parent.width - self.width - 16px;
-            y: 140px;
+            property <bool> right: true;
+            property <bool> bottom: false;
+            property <length> dx;
+            property <length> dy;
+            property <bool> dragging: drag.pressed;
+            x: (self.right ? parent.width - self.width - 12px : 12px) + self.dx;
+            y: (self.bottom ? parent.height - self.height - 200px : 140px) + self.dy;
             width: self.w;
             height: self.w * 1.4;
             border-radius: 14px;
@@ -8083,13 +8198,39 @@ component CallScreen inherits Rectangle {
             border-color: #ffffff59;
             background: #222222;
             clip: true;
+            drop-shadow-blur: self.dragging ? 20px : 0px;
+            drop-shadow-color: #00000080;
+            animate x, y {
+                duration: floating.dragging ? 0ms : 180ms;
+                easing: ease-out;
+            }
             Image {
                 width: parent.width;
                 height: parent.height;
-                source: Call.local;
+                source: card.big-is-local ? Call.remote : Call.local;
                 image-fit: cover;
                 accessible-role: image;
-                accessible-label: "Your camera";
+                accessible-label: card.big-is-local ? "@" + Call.peer + "'s video" : "Your camera";
+            }
+            drag := TouchArea {
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                moved => {
+                    floating.dx += self.mouse-x - self.pressed-x;
+                    floating.dy += self.mouse-y - self.pressed-y;
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                        if (abs(floating.dx) < 6px && abs(floating.dy) < 6px) {
+                            card.swapped = !card.swapped;
+                        } else {
+                            // Where its middle was let go.
+                            floating.right = floating.x + floating.width / 2 > card.width / 2;
+                            floating.bottom = floating.y + floating.height / 2 > card.height / 2;
+                        }
+                        floating.dx = 0;
+                        floating.dy = 0;
+                    }
+                }
             }
         }
         // Over the top.
@@ -8097,6 +8238,9 @@ component CallScreen inherits Rectangle {
             y: 0;
             height: top-bar.preferred-height;
             background: #00000040;
+            opacity: card.overlays ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 220ms; }
             top-bar := VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -8112,7 +8256,15 @@ component CallScreen inherits Rectangle {
                     }
                     if Call.phase == "incoming": Rectangle { width: 40px; }
                     CallSecure { overlay: true; horizontal-stretch: 1; }
-                    Rectangle { width: 40px; }
+                    if Call.camera && Call.peer-camera: OverlayButton {
+                        icon: Call.split ? Ic.albums-outline : Ic.grid-outline;
+                        label: Call.split ? "Picture in picture" : "Side by side";
+                        clicked => {
+                            Call.split = !Call.split;
+                            Call.set-split(Call.split);
+                        }
+                    }
+                    if !(Call.camera && Call.peer-camera): Rectangle { width: 40px; }
                 }
                 Text {
                     text: "@" + Call.peer;
@@ -8138,6 +8290,9 @@ component CallScreen inherits Rectangle {
             y: parent.height - self.height;
             height: bottom-bar.preferred-height;
             background: #00000040;
+            opacity: card.overlays ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 220ms; }
             bottom-bar := VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
