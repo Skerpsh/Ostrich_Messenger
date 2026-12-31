@@ -36,6 +36,17 @@ fontique = "0.12"
 # Login codes: made here, and read from a picture of one.
 qrcode = { version = "0.14", default-features = false }
 rqrr = "0.10"
+# Calls: Google's libwebrtc (prebuilt), with the system's microphone and
+# speakers.
+libwebrtc = "0.5.2"
+futures-util = { version = "0.3", default-features = false }
+
+# The camera, for video calls.
+[target.'cfg(target_os = "linux")'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
+
+[target.'cfg(windows)'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
 
 [build-dependencies]
 slint-build = "1.19"

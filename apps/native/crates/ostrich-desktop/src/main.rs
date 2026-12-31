@@ -5,9 +5,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod camera;
 mod emoji;
 mod fonts;
+mod rtc;
 mod secrets;
+mod tones;
 mod view;
 mod voice;
 

@@ -439,6 +439,53 @@ export struct MemberItem {
     online: bool,
 }
 
+export struct PhraseItem {
+    emoji: string,
+    text: string,
+}
+
+// The call of this device (one at a time), on top of every screen.
+export global Call {
+    // "" (none), "outgoing", "incoming", "connecting", "active",
+    // "reconnecting", "ended".
+    in property <string> phase;
+    in property <string> peer;
+    // "Calling…", the time talked, how it ended.
+    in property <string> status;
+    // Started as a video call.
+    in property <bool> video;
+    in property <bool> muted;
+    in property <bool> peer-muted;
+    in property <bool> camera;
+    // The other side's camera is on and its picture is there.
+    in property <bool> peer-camera;
+    in property <image> remote;
+    in property <image> local;
+    // A short message, e.g. that the camera can't be used.
+    in property <string> notice;
+    // The Ostrich handshake: "" (not yet), "broken", "ready"; this side's
+    // sentence, the four to find the other's in, and what each side picked
+    // ("", "right", "wrong").
+    in property <string> handshake;
+    in property <string> mine;
+    in property <[PhraseItem]> choices;
+    in property <string> heard;
+    in property <string> peer-heard;
+    // The open chat can be called.
+    in property <bool> can-call;
+    // The call screen is hidden (a pill brings it back).
+    in-out property <bool> minimized;
+    in-out property <bool> handshake-open;
+    callback start(bool);
+    callback accept(bool);
+    callback decline();
+    callback hang-up();
+    callback toggle-mute();
+    callback toggle-camera();
+    // -1: none of these.
+    callback pick(int);
+}
+
 // Groups and keys: the open chat's banner, its safety code, the group's
 // panel and making a group.
 export global Groups {
@@ -2567,6 +2614,40 @@ component ChatScreen inherits Rectangle {
                             }
                         }
                     }
+                    if Call.can-call: Rectangle {
+                        width: 36px;
+                        accessible-role: button;
+                        accessible-label: "Call";
+                        accessible-action-default => { Call.start(false); }
+                        call-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Call.start(false); }
+                        }
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: call-touch.has-hover ? Theme.hover : transparent;
+                            Text { text: "📞"; font-size: 16px; }
+                        }
+                    }
+                    if Call.can-call: Rectangle {
+                        width: 36px;
+                        accessible-role: button;
+                        accessible-label: "Video call";
+                        accessible-action-default => { Call.start(true); }
+                        video-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Call.start(true); }
+                        }
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: video-touch.has-hover ? Theme.hover : transparent;
+                            Text { text: "🎥"; font-size: 16px; }
+                        }
+                    }
                     Rectangle {
                         width: 36px;
                         accessible-role: button;
@@ -3015,6 +3096,322 @@ component ChatScreen inherits Rectangle {
     if Groups.overlay == "forward": ForwardDialog { }
 }
 
+component RoundButton inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> label;
+    in property <color> background: #ffffff24;
+    in property <bool> on;
+    callback clicked();
+    spacing: 6px;
+    alignment: start;
+    Rectangle {
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: root.on ? #ffffff : touch.has-hover ? root.background.brighter(20%) : root.background;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        Text { text: root.icon; font-size: 22px; color: root.on ? #111113 : #ffffff; }
+    }
+    Text {
+        text: root.label;
+        color: #ffffffcc;
+        font-size: 12px;
+        horizontal-alignment: center;
+    }
+}
+
+component ChoiceRow inherits Rectangle {
+    in property <PhraseItem> phrase;
+    callback clicked();
+    height: 40px;
+    border-radius: 8px;
+    background: touch.has-hover ? #ffffff30 : #ffffff18;
+    accessible-role: button;
+    accessible-label: root.phrase.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Text { text: root.phrase.emoji; font-size: 16px; vertical-alignment: center; }
+        Text { text: root.phrase.text; color: #ffffff; vertical-alignment: center; horizontal-alignment: left; horizontal-stretch: 1; }
+    }
+}
+
+// The Ostrich handshake: each side reads its sentence aloud and finds the
+// other's among four; a missing one means someone is in the middle.
+component HandshakePanel inherits Rectangle {
+    property <bool> both: Call.heard == "right" && Call.peer-heard == "right";
+    width: 380px;
+    height: content.preferred-height;
+    border-radius: 12px;
+    background: #000000b0;
+    content := VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        if Call.handshake == "broken": Text {
+            text: "⚠ This call's handshake failed: someone may be in the middle. Hang up and compare the safety code in the chat.";
+            color: #ff6b6b;
+            wrap: word-wrap;
+        }
+        if Call.handshake == "ready" && !Call.handshake-open: TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Call.handshake-open = true; }
+            accessible-role: button;
+            accessible-label: root.both ? "Verified: just the two of you" : "Ostrich handshake";
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.both ? "Verified: just the two of you" : "Ostrich handshake";
+                        color: #ffffff;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.both ? "You both heard each other's sentence" : "Check together that nobody is listening in";
+                        color: #ffffffaa;
+                        font-size: 12px;
+                    }
+                }
+                Text {
+                    text: root.both ? "🛡" : "›";
+                    color: root.both ? Theme.online : #ffffffaa;
+                    font-size: 18px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if Call.handshake == "ready" && Call.handshake-open: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: "Ostrich handshake"; color: #ffffff; font-weight: 600; horizontal-stretch: 1; }
+                LinkButton {
+                    text: "Hide";
+                    clicked => { Call.handshake-open = false; }
+                }
+            }
+            Text { text: "1 · Read this aloud to @" + Call.peer; color: #ffffffaa; font-size: 12px; }
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.accent.with-alpha(0.25);
+                height: 44px;
+                Text { text: Call.mine; color: #ffffff; font-size: 15px; font-weight: 600; }
+            }
+            if Call.peer-heard != "": Text {
+                text: Call.peer-heard == "right" ? "✓ @" + Call.peer + " found your sentence too" : "⚠ @" + Call.peer + " didn't find your sentence";
+                color: Call.peer-heard == "right" ? Theme.online : #ff6b6b;
+                wrap: word-wrap;
+            }
+            Text { text: "2 · Which one does @" + Call.peer + " read to you?"; color: #ffffffaa; font-size: 12px; }
+            if Call.heard == "": VerticalLayout {
+                spacing: 6px;
+                for p[i] in Call.choices: ChoiceRow {
+                    phrase: p;
+                    clicked => { Call.pick(i); }
+                }
+                LinkButton {
+                    text: "None of these";
+                    clicked => { Call.pick(-1); }
+                }
+            }
+            if Call.heard == "right": Text {
+                text: "✓ That's @" + Call.peer + "'s sentence: nobody is in the middle of this call.";
+                color: Theme.online;
+                wrap: word-wrap;
+            }
+            if Call.heard == "wrong": Text {
+                text: "⚠ That's not the sentence of this call. Someone may be listening in: hang up and compare the safety code in the chat.";
+                color: #ff6b6b;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component CallScreen inherits Rectangle {
+    background: #101012;
+    // Clicks do not reach the chats below.
+    TouchArea { }
+    if Call.peer-camera: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Call.remote;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: "@" + Call.peer + "'s video";
+    }
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: end;
+            if Call.phase != "incoming" && Call.phase != "ended": LinkButton {
+                text: "Minimize";
+                clicked => { Call.minimized = true; }
+            }
+        }
+        if !Call.peer-camera: VerticalLayout {
+            spacing: 10px;
+            alignment: center;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 112px;
+                    height: 112px;
+                    border-radius: 56px;
+                    background: Theme.accent;
+                    Text {
+                        text: Call.video ? "🎥" : "📞";
+                        font-size: 44px;
+                    }
+                }
+            }
+            Text {
+                text: "@" + Call.peer;
+                color: #ffffff;
+                font-size: 22px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: Call.status + (Call.peer-muted && Call.phase == "active" ? " · muted" : "");
+                color: #ffffffaa;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+        }
+        if Call.peer-camera: VerticalLayout {
+            vertical-stretch: 1;
+            Text {
+                text: "@" + Call.peer + " · " + Call.status;
+                color: #ffffff;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            if Call.handshake != "" && Call.phase != "ended": HandshakePanel { }
+        }
+        if Call.notice != "": Text {
+            text: Call.notice;
+            color: #ffd36b;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 28px;
+            if Call.phase == "incoming": RoundButton {
+                icon: "✕";
+                label: "Decline";
+                background: #d93f3f;
+                clicked => { Call.decline(); }
+            }
+            if Call.phase == "incoming" && Call.video: RoundButton {
+                icon: "🎤";
+                label: "Audio only";
+                background: #2e9e4f;
+                clicked => { Call.accept(false); }
+            }
+            if Call.phase == "incoming": RoundButton {
+                icon: Call.video ? "🎥" : "📞";
+                label: Call.video ? "Video" : "Answer";
+                background: #2e9e4f;
+                clicked => { Call.accept(Call.video); }
+            }
+            if Call.phase != "incoming" && Call.phase != "ended": RoundButton {
+                icon: Call.muted ? "🔇" : "🎤";
+                label: Call.muted ? "Unmute" : "Mute";
+                on: Call.muted;
+                clicked => { Call.toggle-mute(); }
+            }
+            if Call.phase != "incoming" && Call.phase != "ended": RoundButton {
+                icon: "🎥";
+                label: "Camera";
+                on: Call.camera;
+                clicked => { Call.toggle-camera(); }
+            }
+            if Call.phase != "incoming" && Call.phase != "ended": RoundButton {
+                icon: "📞";
+                label: "Hang up";
+                background: #d93f3f;
+                clicked => { Call.hang-up(); }
+            }
+        }
+    }
+    if Call.camera: Rectangle {
+        x: parent.width - self.width - 20px;
+        y: 20px + 36px;
+        width: 200px;
+        height: 150px;
+        border-radius: 10px;
+        clip: true;
+        background: #000000;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Call.local;
+            image-fit: cover;
+            accessible-role: image;
+            accessible-label: "Your camera";
+        }
+    }
+}
+
+// The call goes on behind the chats: back to it, or hang up.
+component CallPill inherits Rectangle {
+    width: 260px;
+    height: 34px;
+    border-radius: 17px;
+    background: #2e9e4f;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000060;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 4px;
+        spacing: 8px;
+        TouchArea {
+            horizontal-stretch: 1;
+            mouse-cursor: pointer;
+            clicked => { Call.minimized = false; }
+            accessible-role: button;
+            accessible-label: "Back to the call with @" + Call.peer;
+            Text {
+                text: "📞 @" + Call.peer + " · " + Call.status;
+                color: #ffffff;
+                overflow: elide;
+                horizontal-alignment: left;
+                width: 100%;
+            }
+        }
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            y: 4px;
+            border-radius: 13px;
+            background: #d93f3f;
+            accessible-role: button;
+            accessible-label: "Hang up";
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Call.hang-up(); }
+            }
+            Text { text: "✕"; color: #ffffff; font-size: 12px; }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     in property <string> version;
     title: "Ostrich";
@@ -3132,6 +3529,11 @@ export component AppWindow inherits Window {
         toggle-theme => { root.toggle-theme(); }
         logout => { root.logout(); }
         lock => { root.lock(); }
+    }
+    if root.screen == "chats" && Call.phase != "" && !Call.minimized: CallScreen { }
+    if root.screen == "chats" && Call.phase != "" && Call.minimized: CallPill {
+        x: (parent.width - self.width) / 2;
+        y: 64px;
     }
 }
 

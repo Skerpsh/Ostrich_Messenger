@@ -1,0 +1,12 @@
+#!/bin/sh
+# pkg-config for building the desktop app on Linux. libwebrtc's C++ bridge
+# (webrtc-sys) is compiled against Chromium's own libc++ headers, so
+# /usr/include must not come before them: the system's include folder is
+# left out of every library's flags, as pkg-config does by default. VA-API is
+# left out too (its headers live in /usr/include): calls encode video in
+# software.
+unset PKG_CONFIG_ALLOW_SYSTEM_CFLAGS
+case " $* " in
+*" libva"*) exit 1 ;;
+esac
+exec /usr/bin/pkg-config "$@"

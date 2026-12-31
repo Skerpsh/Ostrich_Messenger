@@ -94,9 +94,20 @@ noise suppression and gain control.
 
 A test of two peers in one process (offer, answer, ICE, an Opus track with a
 tone) connected in 14 ms and delivered 300 of 301 audio frames with the tone
-in 3 seconds, on Linux. Not checked yet: a real call against the web app,
-Windows (only built in CI), video. Camera capture is not in the crate:
-frames come from `nokhwa` and are pushed into a video source.
+in 3 seconds, on Linux.
+
+The desktop app now calls like the apps (`src/app/calls.rs`, ported from
+mobile-web `features/calls`): the same encrypted signals, the Ostrich
+handshake, ringing for 45 s, keepalives, new addresses after a network
+change, the caller's entry in the chat, one call at a time. The microphone
+and speakers are the system's (PulseAudio or PipeWire on Linux, through
+libwebrtc's audio device module); the camera comes from `nokhwa`, its frames
+pushed into a video source. Checked by hand on Linux against the web app in
+Chromium (a test microphone and camera): calls both ways, audio and the
+other side's video, mute, both handshake sentences found on both sides,
+hanging up from either side, the entries in the chat. Not checked yet:
+sending this side's camera (no camera on the test machine), Windows (only
+built in CI), a call through the TURN server.
 
 Building it needs clang 21 or newer, and on Linux the system include
 directory must not come before the libc++ headers it ships with (see
@@ -138,8 +149,7 @@ it until it can use it too).
 | Core: sealed letters | done, opens letters sealed by the app and by the CLI |
 | Core: app lock, wipe and duress PINs | done (same records and rules as the app); the made-up settings of duress come with the UI |
 | Core: HTTP API and websocket | sign-in, chats, messages, files (hashes and short-lived links as the server's next version has them; older servers work as before), settings, signing key; tested against the server |
-| Core: offline cache and outbox | not yet |
-| Calls | engine checked (audio, Linux); not wired to the app |
+| Calls | one-to-one voice and video calls in the desktop app, checked against the web app (see Calls) |
 | Desktop app: sign-in | log in, register (the OstrichID shown once), the session in the system keyring, log out; QR login not yet |
 | Desktop app: text chats | chats list with previews, unread counts and presence, new chat by @username, history with older pages, send, edit, delete, copy, read marks, typing sent, live updates over the websocket |
 | Desktop app: tray, notifications, theme | tray icon with unread count (closing hides to it), a notification with the sender only, light and dark |
@@ -165,7 +175,7 @@ it until it can use it too).
 | Desktop app: chat look | the accent (the apps' nine and one's own color, made readable in both themes the same way) and the wallpaper (the apps' ostrich patterns in the accent, a photo, or none; three brightnesses) in Settings → Appearance; each chat's "Wallpaper & color" for oneself, or sent to the chat as an encrypted message (in groups by admins, as signed), with the photo encrypted like a file; one's own look of a chat comes first, then the chat's, then the device's. Kept encrypted on this device in the apps' layout. Checked by hand (both themes, patterns, a photo, a look sent to a direct chat); the message is checked against the apps' test vector. Not yet: syncing the look with one's other devices, the other personalization settings (text size, list density, pure black), the standard switches in the accent |
 | Desktop app: outbox | own messages show at once and are sent in the background; without network they wait, are kept encrypted on this device (in the apps' layout) and go when the connection is back or every 15 s, also after a restart; a refused one can be sent again or removed from its menu; a group message refused for a changed key is encrypted again. Checked by hand: a message written with the server down, the app restarted, then the server started: it arrived once |
 | Desktop app: jumping to a found message | a message found by the search opens its chat scrolled to it and marked for a moment; when it is older than the newest page, older pages are fetched (up to 20). Checked by hand within the newest page |
-| Desktop app: still missing against the current app | scanning a code with the camera, calls |
+| Desktop app: still missing against the current app | scanning a login code with the camera |
 | CLI in Rust | not started |
 
 Checked by hand against the local server: an account made in the current

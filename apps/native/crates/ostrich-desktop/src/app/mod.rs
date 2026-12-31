@@ -3,6 +3,7 @@
 
 mod avatars;
 mod cache;
+mod calls;
 mod devices;
 mod disappear;
 mod drafts;
@@ -138,6 +139,11 @@ struct State {
     left_targets: Vec<String>,
     /// Profile pictures being fetched or fetched.
     avatars_asked: HashSet<String>,
+    /// The call of this device, whether the websocket is open, and how far
+    /// the server's clock is ahead of this one's.
+    call: Option<calls::Current>,
+    online: bool,
+    server_offset_ms: i64,
 }
 
 impl State {
@@ -159,6 +165,7 @@ impl State {
 }
 
 enum Command {
+    Call(serde_json::Value),
     Join(String),
     Leave(String),
     Typing(String),
@@ -296,6 +303,7 @@ impl Controller {
         self.wire_emoji(w);
         self.wire_avatars(w);
         self.wire_looks(w);
+        self.wire_calls(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
@@ -557,6 +565,7 @@ impl Controller {
     /// The wipe PIN or too many wrong PINs: the session ends on the server,
     /// then everything of Ostrich on this device goes.
     fn wipe(&self) {
+        self.end_call();
         let acc = self.client();
         self.lock().forget();
         self.stop_realtime();
@@ -586,6 +595,7 @@ impl Controller {
     }
 
     fn logout(&self) {
+        self.end_call();
         let acc = self.client();
         // The app lock and "Head in the sand" belong to the account's data on
         // this device, as in the app.
@@ -952,9 +962,10 @@ impl Controller {
                 key_changed,
                 safety,
                 chat.username.clone(),
+                chat.kind == "direct",
             )
         };
-        let (title, subtitle, banner, danger, key_changed, safety, peer) = header;
+        let (title, subtitle, banner, danger, key_changed, safety, peer, direct) = header;
         self.ui(move |w| {
             w.set_chat_title(title.into());
             w.set_chat_subtitle(subtitle.into());
@@ -964,6 +975,7 @@ impl Controller {
             g.set_key_changed(key_changed);
             g.set_safety_code(safety.into());
             g.set_peer(peer.into());
+            w.global::<crate::Call>().set_can_call(direct);
         });
         self.render_pinned();
     }
@@ -1424,6 +1436,12 @@ impl Controller {
                     }
                 };
                 backoff = Duration::from_secs(1);
+                {
+                    let mut s = c.state.lock().unwrap();
+                    s.online = true;
+                    s.server_offset_ms = conn.server_offset_ms();
+                }
+                c.calls_online();
                 c.ui(|w| w.set_status("".into()));
                 let open = c.state.lock().unwrap().open.clone();
                 if let Some(open) = open {
@@ -1438,13 +1456,18 @@ impl Controller {
                     tokio::select! {
                         event = conn.next_event() => match event {
                             Some(event) => c.handle(event).await,
-                            None => break,
+                            None => {
+                                c.state.lock().unwrap().online = false;
+                                break;
+                            }
                         },
                         cmd = rx.recv() => match cmd {
                             None => {
+                                c.state.lock().unwrap().online = false;
                                 conn.close().await;
                                 return;
                             }
+                            Some(Command::Call(v)) => { let _ = conn.send(&v).await; }
                             Some(Command::Join(id)) => { let _ = conn.join(&id).await; }
                             Some(Command::Leave(id)) => { let _ = conn.leave(&id).await; }
                             Some(Command::Typing(id)) => {
@@ -1573,6 +1596,7 @@ impl Controller {
                 self.reload_chats().await
             }
             Event::ChatsChanged => self.reload_chats().await,
+            Event::Call(event) => self.call_event(event).await,
             Event::Disappear => self.load_disappear(),
             Event::Profile {
                 user_id,
@@ -1607,6 +1631,18 @@ fn set_dark(w: &AppWindow, dark: bool) {
     w.global::<Theme>().set_dark(dark);
     w.global::<Palette>()
         .set_color_scheme(if dark { ColorScheme::Dark } else { ColorScheme::Light });
+}
+
+/// A call coming in, also when the window is hidden.
+fn notify_call(from: &str, video: bool) {
+    let summary = format!("@{from} is {}calling", if video { "video " } else { "" });
+    std::thread::spawn(move || {
+        let _ = notify_rust::Notification::new()
+            .appname("Ostrich")
+            .summary(&summary)
+            .body("Open Ostrich to answer")
+            .show();
+    });
 }
 
 /// A system notification that says who wrote, never what: the text stays in
