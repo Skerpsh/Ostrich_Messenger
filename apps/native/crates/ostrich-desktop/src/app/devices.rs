@@ -80,6 +80,10 @@ impl Controller {
         let c = self.clone();
         d.on_read_picture(move || c.read_code_picture());
         let c = self.clone();
+        d.on_scan(move || c.start_scan());
+        let c = self.clone();
+        d.on_stop_scan(move || c.stop_scan());
+        let c = self.clone();
         d.on_approve(move || c.approve_code());
     }
 
@@ -266,6 +270,81 @@ impl Controller {
                 }
                 None => c.ui(|w| w.global::<Devices>().set_notice("No QR code was found in the picture".into())),
             }
+        });
+    }
+
+    /// Reads the code with the camera, its picture shown meanwhile; stops
+    /// once a code is read, or when Settings close.
+    fn start_scan(&self) {
+        let round = {
+            let mut s = self.state.lock().unwrap();
+            if s.scanner.is_some() {
+                return;
+            }
+            s.scan_round += 1;
+            s.scan_round
+        };
+        self.ui(|w| {
+            let d = w.global::<Devices>();
+            d.set_notice("".into());
+            d.set_camera(Image::default());
+            d.set_scanning(true);
+        });
+        let c = self.clone();
+        self.rt.spawn_blocking(move || {
+            let (shown, found) = (c.clone(), c.clone());
+            let started = crate::camera::Capture::scan(
+                move |picture| {
+                    let Some(buffer) = super::calls::image_of(picture) else { return };
+                    let c = shown.clone();
+                    shown.ui(move |w| {
+                        if w.global::<crate::Groups>().get_overlay() != "settings" {
+                            return c.stop_scan();
+                        }
+                        w.global::<Devices>().set_camera(Image::from_rgba8(buffer));
+                    });
+                },
+                move |text| {
+                    found.stop_scan();
+                    let shown = text.clone();
+                    found.ui(move |w| w.global::<Devices>().set_link_code(shown.into()));
+                    found.check_code(text);
+                },
+            );
+            match started {
+                Ok(capture) => {
+                    let mut s = c.state.lock().unwrap();
+                    if s.scan_round == round {
+                        s.scanner = Some(capture);
+                    } else {
+                        // Stopped meanwhile.
+                        drop(s);
+                        drop(capture);
+                    }
+                }
+                Err(e) => c.ui(move |w| {
+                    let d = w.global::<Devices>();
+                    d.set_scanning(false);
+                    d.set_notice(e.into());
+                }),
+            }
+        });
+    }
+
+    fn stop_scan(&self) {
+        let capture = {
+            let mut s = self.state.lock().unwrap();
+            s.scan_round += 1;
+            s.scanner.take()
+        };
+        // Not on the camera's own thread, which this may be called from.
+        if let Some(capture) = capture {
+            self.rt.spawn_blocking(move || drop(capture));
+        }
+        self.ui(|w| {
+            let d = w.global::<Devices>();
+            d.set_scanning(false);
+            d.set_camera(Image::default());
         });
     }
 

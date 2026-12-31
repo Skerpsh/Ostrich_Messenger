@@ -320,7 +320,7 @@ impl Controller {
     }
 }
 
-fn image_of((w, h, rgba): Picture) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+pub(super) fn image_of((w, h, rgba): Picture) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     (rgba.len() == (w * h * 4) as usize).then(|| SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h))
 }
 
