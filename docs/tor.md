@@ -7,7 +7,12 @@ your IP address: roughly where you are and which network you use. Through
 and nothing about where it came from.
 
 The server has an **onion address** (a `.onion` site, reachable only
-through Tor) that serves the web app and the API. Traffic to it never
+through Tor) that serves the web app and the API:
+
+```
+http://gerdzt7dsnb52f7rbskkmrhioersm4mqexwuk6xkfkkff7qxafdhohqd.onion
+```
+ Traffic to it never
 leaves the Tor network, so no Tor exit relay sees it either. The web app
 in Tor Browser, the phones and (if you set it) the CLI use it; the
 desktop app reaches the usual address through Tor, over HTTPS, so the Tor
@@ -23,8 +28,9 @@ exit relay sees only that it connects to Ostrich's server.
 | iOS | As on Android, with Orbot for iOS. | Orbot |
 | Terminal (CLI) | `OSTRICH_TOR=1 ostrich` (Tor on port 9050), or `OSTRICH_TOR=127.0.0.1:9150` for Tor Browser's. Add `OSTRICH_SERVER=http://<onion address>` to stay inside Tor all the way; the CLI asks you to log in once for that address. | The Tor service or Tor Browser |
 
-The switch is shown on the phones once the server has an onion address
-(the apps are built with it, `apps/mobile-web/src/api/config.ts`).
+The phone apps know the address from `DEFAULT_ONION_URL` in
+`apps/mobile-web/src/api/config.ts`; the switch is there from the first
+release that has it.
 
 ## What changes in Tor mode
 
