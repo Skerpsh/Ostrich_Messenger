@@ -19,6 +19,7 @@ mod picker;
 mod recovery;
 mod rooms;
 mod search;
+mod server_view;
 mod settings;
 mod talk;
 mod voice;
@@ -66,6 +67,8 @@ struct State {
     invite_token: Option<String>,
     /// A link that came before the chats were shown (signing in, locked).
     pending_link: Option<invites::Link>,
+    /// "What the server sees", being looked at.
+    server_view: Option<server_view::Shown>,
     account: Option<Arc<Account>>,
     chats: Vec<Chat>,
     open: Option<String>,
@@ -313,6 +316,7 @@ impl Controller {
         self.wire_settings(w);
         self.wire_account(w);
         self.wire_invites(w);
+        self.wire_server_view(w);
         self.wire_files(w);
         self.wire_voice(w);
         self.wire_talk(w);
@@ -1550,6 +1554,7 @@ impl Controller {
             "Pin" => self.pin(Some(id)),
             "Unpin" => self.pin(None),
             "Forward" => self.choose_forward(&id),
+            "Server view" => self.open_server_view(Some(id)),
             "Report" => self.report(&id),
             other => {
                 if let Some(emoji) = other.strip_prefix("React:") {
