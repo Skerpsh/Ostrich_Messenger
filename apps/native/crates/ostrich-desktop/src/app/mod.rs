@@ -46,6 +46,8 @@ use slint::language::ColorScheme;
 
 const CLIENT_NAME: &str = "desktop";
 const THEME_KEY: &str = "ostrich-theme";
+/// How long "typing…" shows after the last typing event (as the apps).
+const TYPING_SHOWN: Duration = Duration::from_secs(6);
 
 struct Account {
     client: Client,
@@ -55,6 +57,8 @@ struct Account {
 
 #[derive(Default)]
 struct State {
+    /// "typing…": until when, by chat and user.
+    typing: HashMap<(String, String), std::time::Instant>,
     account: Option<Arc<Account>>,
     chats: Vec<Chat>,
     open: Option<String>,
@@ -276,6 +280,8 @@ impl Controller {
         w.on_send(move || c.send());
         let c = self.clone();
         w.on_new_chat(move |name| c.new_chat(name.to_string()));
+        let c = self.clone();
+        w.on_open_saved(move || c.open_saved());
         let c = self.clone();
         w.on_load_older(move || c.load_older());
         let c = self.clone();
@@ -715,9 +721,14 @@ impl Controller {
     fn render_chats(&self) {
         let filter = self.shown_filter();
         let query = self.query();
-        let (items, total) = {
+        let (items, total, can_open_saved) = {
             let s = self.state.lock().unwrap();
             let Some(me) = s.me() else { return };
+            // Under the duress PIN only if it is one of the safe chats.
+            let can_open_saved = filter.is_none()
+                || s.chats
+                    .iter()
+                    .any(|c| c.kind == "saved" && filter.as_ref().is_some_and(|d| d.shows(&c.id)));
             let shown = |c: &Chat| {
                 filter.as_ref().is_none_or(|d| d.shows(&c.id))
                     && (query.is_empty() || view::chat_title(&me, c).to_lowercase().contains(&query))
@@ -746,13 +757,14 @@ impl Controller {
                 .filter(|c| filter.as_ref().is_none_or(|d| d.shows(&c.id)) && !c.muted)
                 .map(|c| c.unread_count)
                 .sum();
-            (items, total)
+            (items, total, can_open_saved)
         };
         if let Some(tray) = &self.tray {
             let _ = tray.upgrade_in_event_loop(move |t| t.set_unread(total as i32));
         }
         self.ui(move |w| {
             w.set_chats(ModelRc::new(VecModel::from(items)));
+            w.set_can_open_saved(can_open_saved);
             w.set_unread_total(total as i32);
             w.set_status("".into());
         });
@@ -776,6 +788,26 @@ impl Controller {
                         c.render_chats();
                         c.open_chat(id.to_owned());
                     }
+                }
+                Err(e) => {
+                    let text = error_text(&e);
+                    c.ui(move |w| w.set_status(text.into()));
+                }
+            }
+        });
+    }
+
+    /// Saved messages: made on first use.
+    fn open_saved(&self) {
+        let Some(acc) = self.client() else { return };
+        let c = self.clone();
+        self.rt.spawn(async move {
+            match acc.client.open_saved_chat().await {
+                Ok(id) => {
+                    c.reload_chats().await;
+                    c.ui(|w| w.set_search("".into()));
+                    c.search(String::new());
+                    c.open_chat(id);
                 }
                 Err(e) => {
                     let text = error_text(&e);
@@ -928,7 +960,30 @@ impl Controller {
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else {
                 return;
             };
-            let subtitle = if chat.kind == "room" {
+            let now = std::time::Instant::now();
+            let typing: Vec<&str> = s
+                .typing
+                .iter()
+                .filter(|((c, _), until)| *c == chat.id && **until > now)
+                .map(|((_, user), _)| user.as_str())
+                .collect();
+            let subtitle = if !typing.is_empty() && chat.kind != "room" {
+                // In a group by name, as the apps say it.
+                let names: Vec<String> = typing
+                    .iter()
+                    .filter_map(|id| {
+                        s.signed
+                            .get(&chat.id)
+                            .and_then(|g| g.listed.iter().find(|m| m.user.id == *id))
+                            .map(|m| m.user.username.clone())
+                    })
+                    .collect();
+                match (chat.kind == "group", names.as_slice()) {
+                    (true, [one]) if typing.len() == 1 => format!("@{one} is typing…"),
+                    (true, _) if typing.len() > 1 => format!("{} people are typing…", typing.len()),
+                    _ => "typing…".into(),
+                }
+            } else if chat.kind == "room" {
                 format!(
                     "{} people · as {} · not end-to-end encrypted",
                     chat.member_count, chat.self_username
@@ -1521,7 +1576,40 @@ impl Controller {
 
     async fn handle(&self, event: Event) {
         match event {
+            Event::Typing { chat_id, user_id } => {
+                let open = {
+                    let mut s = self.state.lock().unwrap();
+                    if s.account.as_ref().is_some_and(|a| a.user_id == user_id) {
+                        return;
+                    }
+                    s.typing
+                        .insert((chat_id.clone(), user_id), std::time::Instant::now() + TYPING_SHOWN);
+                    s.open.as_deref() == Some(&chat_id)
+                };
+                if open {
+                    self.render_header();
+                    // It ends by itself.
+                    let c = self.clone();
+                    self.rt.spawn(async move {
+                        tokio::time::sleep(TYPING_SHOWN + Duration::from_millis(100)).await;
+                        let now = std::time::Instant::now();
+                        c.state.lock().unwrap().typing.retain(|_, until| *until > now);
+                        c.render_header();
+                    });
+                }
+            }
             Event::Message { chat_id, message } => {
+                // The message ends its sender's "typing…".
+                let ended = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .typing
+                    .remove(&(chat_id.clone(), message.sender_id.clone()))
+                    .is_some();
+                if ended {
+                    self.render_header();
+                }
                 let (open, own, known, muted, title) = {
                     let s = self.state.lock().unwrap();
                     let chat = s.chats.iter().find(|c| c.id == chat_id);
