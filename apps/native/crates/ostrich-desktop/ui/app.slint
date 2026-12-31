@@ -567,6 +567,34 @@ export global Groups {
     callback decline(string);
 }
 
+// "What the server sees": a row the server keeps.
+export struct ServerRow {
+    label: string,
+    value: string,
+    // An id or a ciphertext.
+    mono: bool,
+    // Not encrypted: the server can read it.
+    readable: bool,
+}
+
+export global ServerView {
+    in property <string> intro;
+    // "loading", "error" or "ready".
+    in property <string> status;
+    in property <string> error;
+    in property <[ServerRow]> rows;
+    in property <[string]> hidden;
+    in property <bool> room;
+    in property <bool> readable;
+    // The ciphertext is longer than shown.
+    in property <bool> long;
+    in-out property <bool> full;
+    in property <string> json;
+    in-out property <bool> show-json;
+    callback open-chat();
+    callback toggle-full();
+}
+
 // An invite link being opened.
 export global Join {
     // "loading", "none", "requested", "member" or "error".
@@ -1314,6 +1342,10 @@ component Bubble inherits HorizontalLayout {
                 MenuItem {
                     title: "Copy";
                     activated => { root.action("Copy", message.id); }
+                }
+                if message.status != "sending" && message.status != "failed": MenuItem {
+                    title: "What the server sees";
+                    activated => { root.action("Server view", message.id); }
                 }
                 if Talk.room && !message.mine && !message.system: MenuItem {
                     title: "Report";
@@ -2809,6 +2841,100 @@ component SettingsDialog inherits Dialog {
     }
 }
 
+// "What the server sees" of a chat or a message.
+component ServerViewDialog inherits Dialog {
+    card-width: 520px;
+    Heading { text: "What the server sees"; }
+    Note { text: ServerView.intro; }
+    if ServerView.status == "loading": Note { text: "Loading…"; }
+    if ServerView.status == "error": Note { text: ServerView.error; color: Theme.danger; }
+    if ServerView.status == "ready": ScrollView {
+        preferred-height: min(480px, root.height - 200px);
+        VerticalLayout {
+            padding-right: 12px;
+            spacing: 8px;
+            alignment: start;
+            if ServerView.show-json: Rectangle {
+                background: Theme.panel-alt;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 10px;
+                    Text {
+                        text: ServerView.json;
+                        color: Theme.text;
+                        font-family: "monospace";
+                        font-size: 11px;
+                        wrap: char-wrap;
+                    }
+                }
+            }
+            if !ServerView.show-json: SectionTitle { text: "The server knows"; }
+            if !ServerView.show-json: Rectangle {
+                background: Theme.panel-alt;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    for r in ServerView.rows: VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: r.label + (r.readable ? " · readable" : "");
+                            color: r.readable ? Theme.danger : Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: r.value;
+                            color: Theme.text;
+                            font-family: r.mono ? "monospace" : "";
+                            font-size: r.mono ? 12px : 13px;
+                            wrap: r.mono ? char-wrap : word-wrap;
+                        }
+                    }
+                }
+            }
+            if !ServerView.show-json && ServerView.long: HorizontalLayout {
+                alignment: start;
+                LinkButton {
+                    text: ServerView.full ? "Show less of the ciphertext" : "Show the whole ciphertext";
+                    clicked => { ServerView.full = !ServerView.full; ServerView.toggle-full(); }
+                }
+            }
+            if !ServerView.show-json && ServerView.hidden.length > 0: SectionTitle { text: "Only the chat can read"; }
+            if !ServerView.show-json: VerticalLayout {
+                spacing: 6px;
+                for item in ServerView.hidden: HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "🔒"; font-size: 12px; vertical-alignment: center; }
+                    Text { text: item; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
+            if !ServerView.show-json && ServerView.room: Note {
+                text: "Anonymous rooms are not end-to-end encrypted: the server keeps the room's key and can read everything in it. It also knows which account is behind each name; the others in the room do not.";
+                color: Theme.danger;
+            }
+            if !ServerView.show-json && ServerView.readable: Note {
+                text: "Reactions are not encrypted: the server keeps the emoji and who chose it.";
+            }
+            if !ServerView.show-json: Note {
+                text: "While you are connected the server also sees your IP address, and its request logs record it. It does not see your OstrichID, your private key or anything in the encrypted parts above.";
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        if ServerView.status == "ready": LinkButton {
+            text: ServerView.show-json ? "Show as a list" : "Show as JSON";
+            clicked => { ServerView.show-json = !ServerView.show-json; }
+        }
+        LinkButton {
+            text: "Close";
+            clicked => { Groups.overlay = ""; }
+        }
+    }
+}
+
 component ChatScreen inherits Rectangle {
     in property <[ChatItem]> chats;
     in property <[MessageItem]> messages;
@@ -2852,6 +2978,13 @@ component ChatScreen inherits Rectangle {
     // The keyboard shortcuts (Settings lists them), seen before the focused
     // field: Ctrl K, Alt Up/Down, Up in an empty message, Esc.
     property <bool> composer-focused;
+    // A window opened over the chats takes the keys (Esc closes it).
+    property <string> overlay: Groups.overlay;
+    changed overlay => {
+        if (root.overlay != "") {
+            shortcuts.focus();
+        }
+    }
 
     function shortcut(event: KeyEvent) -> bool {
         if (event.text == Key.UpArrow && root.composer-focused && root.draft == "" && root.editing == ""
@@ -3116,6 +3249,23 @@ component ChatScreen inherits Rectangle {
                                 border-radius: 16px;
                                 background: video-touch.has-hover ? Theme.hover : transparent;
                                 Text { text: "🎥"; font-size: 16px; }
+                            }
+                        }
+                        Rectangle {
+                            width: 36px;
+                            accessible-role: button;
+                            accessible-label: "What the server sees";
+                            accessible-action-default => { ServerView.open-chat(); }
+                            server-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { ServerView.open-chat(); }
+                            }
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: server-touch.has-hover ? Theme.hover : transparent;
+                                Text { text: "🗄️"; font-size: 16px; }
                             }
                         }
                         Rectangle {
@@ -3561,6 +3711,7 @@ component ChatScreen inherits Rectangle {
         if Groups.overlay == "safety": SafetyDialog { }
         if Groups.overlay == "group": GroupDialog { }
         if Groups.overlay == "join": JoinDialog { }
+    if Groups.overlay == "server-view": ServerViewDialog { }
         if Groups.overlay == "rooms": RoomsDialog { }
         if Groups.overlay == "look": LookDialog { }
         if Groups.overlay == "settings": SettingsDialog { }

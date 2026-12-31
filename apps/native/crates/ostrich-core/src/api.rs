@@ -680,6 +680,22 @@ impl Client {
             .message)
     }
 
+    /// "What the server sees": the rows the server keeps of a chat, as it
+    /// sends them.
+    pub async fn chat_server_view(&self, chat_id: &str) -> Result<Value> {
+        self.get(&format!("/api/chats/{}/server-view", path_escape(chat_id))).await
+    }
+
+    /// The same of one message (its ciphertext, files, reactions, mentions).
+    pub async fn message_server_view(&self, chat_id: &str, message_id: &str) -> Result<Value> {
+        self.get(&format!(
+            "/api/chats/{}/messages/{}/server-view",
+            path_escape(chat_id),
+            path_escape(message_id)
+        ))
+        .await
+    }
+
     pub async fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
         let path = format!("/api/chats/{}/messages/{}", path_escape(chat_id), path_escape(message_id));
         self.request::<Value>(Method::DELETE, &path, None).await.map(drop)
