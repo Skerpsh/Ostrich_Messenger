@@ -13,6 +13,7 @@ mod server;
 mod session;
 mod text;
 mod theme;
+mod update;
 mod when;
 
 use std::io::Write as _;
@@ -34,13 +35,14 @@ Usage: ostrich [--version | --help]
 
 Environment:
   OSTRICH_SERVER=URL           use another server
+  OSTRICH_NO_UPDATE_CHECK=1    do not look for new releases
 ";
 
 fn main() {
     if let Some(arg) = std::env::args().nth(1) {
         match arg.as_str() {
             "--version" | "-v" | "version" => {
-                println!("ostrich {}", env!("CARGO_PKG_VERSION"));
+                println!("ostrich {}", update::version());
                 return;
             }
             "--help" | "-h" | "help" => {
@@ -134,6 +136,14 @@ async fn event_loop(
     });
 
     let mut app = App::new(tx, system_dark, saved);
+    app.task(async {
+        let outcome = update::check().await;
+        Box::new(move |app: &mut App| {
+            if let Some(outcome) = outcome {
+                app.show_toast(update::told(&outcome), false);
+            }
+        })
+    });
     let size = terminal.size()?;
     (app.width, app.height) = (size.width, size.height);
     loop {
