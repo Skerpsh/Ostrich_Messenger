@@ -13,30 +13,7 @@ use slint::{ComponentHandle as _, Image, ModelRc, VecModel};
 use super::{Controller, error_text};
 use crate::{AppWindow, Groups, Join, MemberItem};
 
-/// A link into Ostrich: an invite to a group, or a user's profile.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Link {
-    Join(String),
-    User(String),
-}
-
-/// Any address ending in /chats/join/… or /chats/u/… (also another device's
-/// web address, or ostrich://chats/…), as the apps read them.
-pub fn parse_link(text: &str) -> Option<Link> {
-    let value = text.trim().trim_end_matches('/');
-    let (head, last) = value.rsplit_once('/')?;
-    let ok = |s: &str, min: usize, max: usize, extra: &[u8]| {
-        (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
-    };
-    if head.ends_with("/chats/join") || head == "ostrich://chats/join" || head == "chats/join" {
-        return ok(last, 16, 64, b"_-").then(|| Link::Join(last.to_owned()));
-    }
-    if head.ends_with("/chats/u") || head == "ostrich://chats/u" || head == "chats/u" {
-        let name = last.replace("%2E", ".").replace("%2e", ".");
-        return ok(&name, 3, 32, b"_.-").then_some(Link::User(name));
-    }
-    None
-}
+pub use ostrich_core::links::{Link, parse_link};
 
 /// The web address of an invite: Ostrich's site for the default server, the
 /// server's own address for another one (as the apps make it).

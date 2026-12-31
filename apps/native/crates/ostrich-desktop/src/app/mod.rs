@@ -1304,28 +1304,8 @@ impl Controller {
     /// for the other member (or for oneself, in Saved messages).
     fn encrypt_for(&self, chat: &Chat, id: &str, text: &str) -> Result<String, String> {
         let s = self.state.lock().unwrap();
-        let acc = s.account.as_ref().ok_or("not signed in")?;
-        if chat.keyed() {
-            let key = s
-                .group_keys
-                .get(&chat.id)
-                .and_then(|k| k.get(&chat.key_epoch))
-                .ok_or("The group's key has not reached this device yet")?;
-            return Ok(group_crypto::encrypt_group_message(
-                text,
-                id,
-                chat.own_id(&acc.user_id),
-                key,
-                chat.key_epoch,
-                &chat.id,
-            ));
-        }
-        let peer_key = if chat.kind == "saved" {
-            crypto::public_key_of(&acc.private_key)
-        } else {
-            chat.public_key.clone()
-        };
-        crypto::encrypt_message(text, id, &acc.user_id, &acc.private_key, &peer_key, &chat.id).map_err(|e| e.to_string())
+        let me = s.me().ok_or("not signed in")?;
+        ostrich_core::show::encrypt_for(&me, chat, id, text)
     }
 
     /// The server refused a group message: the key changed, or someone left

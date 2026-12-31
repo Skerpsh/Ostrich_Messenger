@@ -19,6 +19,7 @@ pub mod group;
 #[cfg(feature = "net")]
 pub mod groups;
 pub mod known;
+pub mod links;
 pub mod lock;
 /// Accent colors, chat wallpapers and chats' own looks.
 pub mod look;
