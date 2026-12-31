@@ -18,8 +18,8 @@ use super::files::decode_picture;
 use super::{Controller, error_text, view};
 use crate::{AccentChip, AppWindow, Groups, Look, PatternChip, Theme};
 
-const ACCENT_KEY: &str = "ostrich-accent";
-const WALLPAPER_KEY: &str = "ostrich-wallpaper";
+pub(super) const ACCENT_KEY: &str = "ostrich-accent";
+pub(super) const WALLPAPER_KEY: &str = "ostrich-wallpaper";
 const PHOTO_KEY: &str = "ostrich-wallpaper-photo";
 /// Photos are kept and sent at up to this side, as JPEG.
 const PHOTO_SIDE: u32 = 1600;

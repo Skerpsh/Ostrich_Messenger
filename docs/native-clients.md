@@ -175,6 +175,7 @@ it until it can use it too).
 | Desktop app: chat look | the accent (the apps' nine and one's own color, made readable in both themes the same way) and the wallpaper (the apps' ostrich patterns in the accent, a photo, or none; three brightnesses) in Settings → Appearance; each chat's "Wallpaper & color" for oneself, or sent to the chat as an encrypted message (in groups by admins, as signed), with the photo encrypted like a file; one's own look of a chat comes first, then the chat's, then the device's. Kept encrypted on this device in the apps' layout. Checked by hand (both themes, patterns, a photo, a look sent to a direct chat); the message is checked against the apps' test vector. Not yet: syncing the look with one's other devices, the other personalization settings (text size, list density, pure black), the standard switches in the accent |
 | Desktop app: outbox | own messages show at once and are sent in the background; without network they wait, are kept encrypted on this device (in the apps' layout) and go when the connection is back or every 15 s, also after a restart; a refused one can be sent again or removed from its menu; a group message refused for a changed key is encrypted again. Checked by hand: a message written with the server down, the app restarted, then the server started: it arrived once |
 | Desktop app: jumping to a found message | a message found by the search opens its chat scrolled to it and marked for a moment; when it is older than the newest page, older pages are fetched (up to 20). Checked by hand within the newest page |
+| Desktop app: moving in from the Electron app | at the first start with no session of its own, the app reads the Electron profile (Local Storage, opened with the system's key: DPAPI on Windows, the keyring on Linux) and takes over the session, the key, the app lock with its failure count, the wipe and duress settings, known keys, drafts, theme, accent and wallpaper, and an OstrichID not yet confirmed as written down; the old profile and its keyring entry are removed once the session has reached the server. Checked by hand on Linux with a real Electron profile (PIN set, values sealed with gnome-keyring): the lock screen came first, the PIN opened the account, its chat decrypted, and the old profile was gone; with the keyring missing the old profile stayed and the sign-in screen showed. Windows only built (DPAPI not tried) |
 | Desktop app: still missing against the current app | scanning a login code with the camera |
 | CLI in Rust | not started |
 
@@ -241,8 +242,11 @@ the origin `app://ostrich`:
   format as the native app's lock (scrypt hashes, never the PINs);
 - `ostrich-peer-key-<me>-<peer>`: known keys, so safety warnings stay;
 - `ostrich-drafts-<me>`, `ostrich-draft-<me>-<chat>`: drafts;
-- `ostrich-theme`, `ostrich-accent`, `ostrich-notifications`,
-  `ostrich-notification-previews` and similar preferences.
+- `ostrich-pending-id`: an OstrichID shown at sign-up and not yet
+  confirmed as written down, shown again;
+- `ostrich-theme`, `ostrich-accent` and the wallpaper from
+  `ostrich-personalization` (a wallpaper photo stays behind: it was in the
+  web cache). Other preferences start at the native app's defaults.
 
 The message cache (IndexedDB `ostrich-cache`) is not taken: messages come
 again from the server.
@@ -276,7 +280,10 @@ gnome-keyring: the private key read back matches).
 5. If any step fails, the old profile stays, the native app shows the
    sign-in screen, and the next start tries again.
 
-A wipe PIN typed during the move wipes both stores.
+A wipe PIN typed during the move wipes both stores, and so does logging
+out before the old profile is gone. The code is
+`crates/ostrich-desktop/src/legacy.rs` (reading and unsealing) and
+`src/app/movein.rs` (the move).
 
 ### What cannot be done
 

@@ -40,13 +40,23 @@ rqrr = "0.10"
 # speakers.
 libwebrtc = "0.5.2"
 futures-util = { version = "0.3", default-features = false }
+# Moving in from the Electron app: its Local Storage (LevelDB) and the
+# system keyring's encryption of it.
+rusty-leveldb = "4"
+aes = "0.8"
+cbc = "0.1"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
 
 # The camera, for video calls.
 [target.'cfg(target_os = "linux")'.dependencies]
 nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
+secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
 
 [build-dependencies]
 slint-build = "1.19"

@@ -9,7 +9,7 @@ use super::Controller;
 /// Saved this long after the last key press.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
-fn key(user_id: &str) -> String {
+pub(super) fn key(user_id: &str) -> String {
     format!("drafts-{user_id}")
 }
 

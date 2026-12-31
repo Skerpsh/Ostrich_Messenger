@@ -13,7 +13,7 @@ use super::{Account, Controller, error_text};
 use crate::view;
 use crate::{AppWindow, Groups, MemberItem};
 
-fn known_record(user_id: &str) -> String {
+pub(super) fn known_record(user_id: &str) -> String {
     format!("known-keys-{user_id}")
 }
 
