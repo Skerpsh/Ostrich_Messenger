@@ -12,6 +12,7 @@ mod legacy;
 mod rtc;
 mod secrets;
 mod tones;
+mod update;
 mod view;
 mod voice;
 
@@ -57,16 +58,17 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     let controller = app::Controller::new(&window, tray.as_ref(), runtime.handle().clone());
+    let updater = update::Updater::new(&window, tray.as_ref(), runtime.handle().clone(), &app::data_dir());
     controller.start();
     let _timers = controller.start_timers();
     if std::env::var_os("OSTRICH_STARTUP_TIMING").is_some() {
         eprintln!("window ready after {:?}", started.elapsed());
     }
-    if hidden {
-        // In the tray only, until it is opened from there.
-        slint::run_event_loop_until_quit()
-    } else {
+    if !hidden {
+        // Else in the tray only, until it is opened from there.
         window.show()?;
-        slint::run_event_loop_until_quit()
     }
+    let result = slint::run_event_loop_until_quit();
+    updater.finish();
+    result
 }

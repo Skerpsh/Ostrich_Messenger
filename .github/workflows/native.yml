@@ -17,7 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Ubuntu 22.04: the Linux build then needs glibc 2.35 at most, as
+        # the packages say (packaging/linux/nfpm.yaml).
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -44,8 +46,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
-      # The desktop app as a release build, to try it before any installer
-      # exists: an unsigned build of this commit, kept for a week.
+      # The desktop app as a release build: an unsigned build of this
+      # commit, kept for a week, packed by the jobs below.
       - run: cargo build --release --locked -p ostrich-desktop
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -54,6 +56,133 @@ jobs:
             apps/native/target/release/ostrich-desktop
             apps/native/target/release/ostrich-desktop.exe
           if-no-files-found: error
+          retention-days: 7
+
+  # The Linux packages, installed over the Electron app's (the last
+  # Electron release) on Ubuntu, Fedora and Arch, then removed. Version
+  # 99.0.0 only to be newer; nothing here is published.
+  packages-linux:
+    needs: core
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: apps/native
+    env:
+      OLD: https://github.com/Skerpsh/Ostrich_Messenger/releases/download/v1.5.24/Ostrich-Linux-1.5.24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ostrich-desktop-Linux
+          path: ${{ runner.temp }}/app
+      - name: Build the packages
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          packaging/linux/build.sh 99.0.0 "$RUNNER_TEMP/app/ostrich-desktop" "$RUNNER_TEMP/out"
+      - name: Over the Electron app on Ubuntu
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.deb "$OLD.deb"
+          sudo apt-get update
+          sudo apt-get install -y ./old.deb
+          test -e /opt/Ostrich/resources/app.asar
+          sudo apt-get install -y ./Ostrich-Linux-99.0.0.deb
+          dpkg -s ostrich-desktop | grep -x "Version: 99.0.0-1"
+          test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+          test ! -e /opt/Ostrich/resources
+          test "$(cat /opt/Ostrich/package-type)" = deb
+          grep -x "Exec=/opt/Ostrich/ostrich-desktop %U" /usr/share/applications/ostrich-desktop.desktop
+          if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+          sudo apt-get remove -y ostrich-desktop
+          test ! -e /usr/bin/ostrich-desktop
+      - name: Over the Electron app on Fedora
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.rpm "$OLD.rpm"
+          docker run --rm -v "$PWD:/w" fedora:41 bash -euxc '
+            dnf install -y /w/old.rpm
+            dnf install -y /w/Ostrich-Linux-99.0.0.rpm
+            rpm -q ostrich-desktop | grep -x "ostrich-desktop-99.0.0-1.x86_64"
+            test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+            test ! -e /opt/Ostrich/resources
+            test "$(cat /opt/Ostrich/package-type)" = rpm
+            if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+            dnf remove -y ostrich-desktop
+            test ! -e /usr/bin/ostrich-desktop'
+      - name: Over the Electron app on Arch
+        run: |
+          cd "$RUNNER_TEMP/out"
+          curl -fsSLo old.pacman "$OLD.pacman"
+          docker run --rm -v "$PWD:/w" archlinux:latest bash -euxc '
+            pacman -Syu --noconfirm
+            pacman -U --noconfirm /w/old.pacman
+            pacman -U --noconfirm /w/Ostrich-Linux-99.0.0.pacman
+            pacman -Q ostrich-desktop | grep -x "ostrich-desktop 99.0.0-1"
+            test "$(readlink -f /usr/bin/ostrich-desktop)" = /opt/Ostrich/ostrich-desktop
+            test ! -e /opt/Ostrich/resources
+            test "$(cat /opt/Ostrich/package-type)" = pacman
+            if ldd /opt/Ostrich/ostrich-desktop | grep "not found"; then exit 1; fi
+            pacman -R --noconfirm ostrich-desktop
+            test ! -e /usr/bin/ostrich-desktop'
+      - name: The AppImage holds the app
+        run: |
+          cd "$RUNNER_TEMP/out"
+          ./Ostrich-Linux-99.0.0.AppImage --appimage-extract > /dev/null
+          cmp squashfs-root/usr/bin/ostrich-desktop "$RUNNER_TEMP/app/ostrich-desktop"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-linux
+          path: ${{ runner.temp }}/out/Ostrich-Linux-99.0.0.*
+          retention-days: 7
+
+  # The Windows installer, run over the Electron app's (the last Electron
+  # release) as its updater runs it, then the app started, then uninstalled.
+  packages-windows:
+    needs: core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ostrich-desktop-Windows
+          path: ${{ runner.temp }}\app
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress; $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          & $nsis -V2 -DVERSION=99.0.0 "-DPROGRAM=$env:RUNNER_TEMP\app\ostrich-desktop.exe" "-DOUTFILE=$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" apps\native\packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+      - name: Over the Electron app
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Ostrich"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\428914a3-43b0-58b2-9d5a-0b4ed496ffdc"
+          Invoke-WebRequest -OutFile "$env:RUNNER_TEMP\old.exe" https://github.com/Skerpsh/Ostrich_Messenger/releases/download/v1.5.24/Ostrich-Windows-Setup-1.5.24.exe
+          Start-Process -Wait "$env:RUNNER_TEMP\old.exe" -ArgumentList "/S"
+          if (!(Test-Path "$dir\resources\app.asar")) { throw "the Electron app did not install" }
+          Get-Process Ostrich -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process -Wait "$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" -ArgumentList "/S", "--updated"
+          if (Test-Path "$dir\resources") { throw "the Electron app's files are still there" }
+          if ((Get-Content "$dir\package-type") -ne "windows") { throw "no package-type" }
+          if ((Get-ItemProperty $key).DisplayVersion -ne "99.0.0") { throw "the uninstall entry was not updated" }
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Ostrich.lnk")) { throw "no Start menu shortcut" }
+          $app = Start-Process "$dir\Ostrich.exe" -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { throw "the app quit at start (exit code $($app.ExitCode))" }
+          Stop-Process -Id $app.Id -Force
+          Start-Process -Wait "$dir\Uninstall Ostrich.exe" -ArgumentList "/S", "_?=$dir"
+          if (Test-Path "$dir\Ostrich.exe") { throw "the uninstaller left the app" }
+          if (Test-Path $key) { throw "the uninstaller left the uninstall entry" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-windows
+          path: ${{ runner.temp }}\Ostrich-Windows-Setup-99.0.0.exe
           retention-days: 7
 
   # The core against the real server: two accounts register, log in, open a

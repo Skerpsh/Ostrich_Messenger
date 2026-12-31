@@ -14,7 +14,7 @@ use crate::{AppWindow, ChatChoice, Groups, Prefs};
 impl Controller {
     pub(super) fn wire_settings(&self, w: &AppWindow) {
         let p = w.global::<Prefs>();
-        p.set_version(env!("CARGO_PKG_VERSION").into());
+        p.set_version(crate::update::version().into());
         let c = self.clone();
         p.on_open(move || {
             c.render_settings();

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Ostrich
+Exec=/opt/Ostrich/ostrich-desktop %U
+Terminal=false
+Type=Application
+Icon=ostrich-desktop
+StartupWMClass=ostrich-desktop
+Comment=Ostrich for Windows and Linux: the end-to-end encrypted messenger in its own window
+MimeType=x-scheme-handler/ostrich;
+Categories=Network;InstantMessaging;

@@ -1,0 +1,76 @@
+# The .deb, .rpm and .pacman (nfpm, packaging/linux/build.sh). They replace
+# the Electron app's packages: the same package name, program path
+# (/opt/Ostrich/ostrich-desktop), /usr/bin link, desktop file and icon, so
+# the update installs over them and shortcuts keep working.
+name: ostrich-desktop
+arch: amd64
+platform: linux
+version: ${OSTRICH_VERSION}
+version_schema: none
+release: "1"
+maintainer: Ostrich <hello@ostrich-messenger.com>
+vendor: Ostrich <hello@ostrich-messenger.com>
+homepage: https://ostrich-messenger.online
+license: MIT
+description: |-
+  End-to-end encrypted messenger
+  Ostrich for Windows and Linux: the end-to-end encrypted messenger in its own window
+
+contents:
+  - src: ${OSTRICH_BINARY}
+    dst: /opt/Ostrich/ostrich-desktop
+    file_info:
+      mode: 0755
+  # Tells the app which package manager updates it (src/update.rs).
+  - src: ${OSTRICH_WORK}/package-type.deb
+    dst: /opt/Ostrich/package-type
+    packager: deb
+  - src: ${OSTRICH_WORK}/package-type.rpm
+    dst: /opt/Ostrich/package-type
+    packager: rpm
+  - src: ${OSTRICH_WORK}/package-type.pacman
+    dst: /opt/Ostrich/package-type
+    packager: archlinux
+  - src: packaging/linux/ostrich-desktop.desktop
+    dst: /usr/share/applications/ostrich-desktop.desktop
+  - src: crates/ostrich-desktop/assets/icon.png
+    dst: /usr/share/icons/hicolor/1024x1024/apps/ostrich-desktop.png
+
+scripts:
+  postinstall: packaging/linux/link.sh
+  postremove: packaging/linux/unlink.sh
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libasound2 | libasound2t64
+      - libfontconfig1
+      - libfreetype6
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+  rpm:
+    depends:
+      - alsa-lib
+      - fontconfig
+      - freetype
+      - libxkbcommon
+      - libxkbcommon-x11
+  archlinux:
+    depends:
+      - alsa-lib
+      - fontconfig
+      - freetype2
+      - libxkbcommon
+      - libxkbcommon-x11
+
+rpm:
+  scripts:
+    # The Electron package's own removal script runs after this package's
+    # install on an upgrade and takes the /usr/bin link away: put it back.
+    posttrans: packaging/linux/link.sh
+
+archlinux:
+  packager: Ostrich <hello@ostrich-messenger.com>
+  scripts:
+    postupgrade: packaging/linux/link.sh
