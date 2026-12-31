@@ -38,6 +38,10 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
         join_requests: chat.join_requests as i32,
         online: chat.online,
         group: chat.keyed(),
+        kind: chat.kind.clone().into(),
+        pinned: chat.pinned,
+        muted: chat.muted,
+        blocked: chat.blocked_by_me,
     }
 }
 

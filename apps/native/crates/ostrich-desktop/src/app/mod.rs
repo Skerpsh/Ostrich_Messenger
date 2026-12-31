@@ -5,6 +5,7 @@ mod account;
 mod avatars;
 mod cache;
 mod calls;
+mod chat_menu;
 mod devices;
 mod disappear;
 mod drafts;
@@ -319,6 +320,7 @@ impl Controller {
         self.wire_settings(w);
         self.wire_account(w);
         self.wire_invites(w);
+        self.wire_chat_menu(w);
         self.wire_prefs(w);
         self.wire_sync(w);
         self.wire_server_view(w);
@@ -724,7 +726,7 @@ impl Controller {
 
     // --- chats ---
 
-    async fn reload_chats(&self) {
+    pub(super) async fn reload_chats(&self) {
         let Some(acc) = self.client() else { return };
         match acc.client.chats().await {
             Ok(chats) => {
@@ -1035,7 +1037,7 @@ impl Controller {
     }
 
     /// No chat open (the group was left, or Esc).
-    fn close_chat(&self) {
+    pub(super) fn close_chat(&self) {
         let previous = {
             let mut s = self.state.lock().unwrap();
             s.messages.clear();
@@ -1846,10 +1848,7 @@ impl Controller {
                 message_id,
                 reactions,
             } => self.set_reactions(&chat_id, &message_id, reactions),
-            Event::ChatDeleted { chat_id } => {
-                self.forget_cached_chat(&chat_id);
-                self.reload_chats().await
-            }
+            Event::ChatDeleted { chat_id } => self.chat_gone(&chat_id).await,
             Event::ChatsChanged => {
                 self.reload_chats().await;
                 self.invites_changed();

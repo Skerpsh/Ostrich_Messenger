@@ -51,6 +51,23 @@ export struct ChatItem {
     avatar-id: string,
     // People asking to join through the invite link (admins of a group).
     join-requests: int,
+    // "direct", "group", "saved" or "room".
+    kind: string,
+    // Pinned to the top of the list, muted, blocked by this account.
+    pinned: bool,
+    muted: bool,
+    blocked: bool,
+}
+
+// A chat's menu (right click in the list): what it chose, and a question
+// before what cannot be undone.
+export global ChatMenu {
+    in-out property <string> chat-id;
+    in-out property <string> action;
+    in-out property <string> question;
+    in-out property <string> confirm-label;
+    callback act(string, string);
+    callback confirm();
 }
 
 // Profile pictures, loaded once each: the image for an id (empty until it
@@ -1112,10 +1129,35 @@ component ChatRow inherits Rectangle {
     height: Theme.density == "comfortable" ? 64px : Theme.density == "compact" ? 52px : 44px;
     background: selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
     accessible-role: list-item;
-    accessible-label: chat.title + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + (chat.draft ? "Draft: " : "") + chat.preview;
+    accessible-label: chat.title + (chat.pinned ? ", pinned" : "") + (chat.muted ? ", muted" : "") + (chat.unread > 0 ? ", " + chat.unread + " unread" : "") + ", " + (chat.draft ? "Draft: " : "") + chat.preview;
     accessible-action-default => { root.clicked(); }
-    touch := TouchArea {
-        clicked => { root.clicked(); }
+    ContextMenuArea {
+        enabled: chat.kind != "room";
+        Menu {
+            MenuItem {
+                title: chat.pinned ? "Unpin" : "Pin to top";
+                activated => { ChatMenu.act(chat.pinned ? "Unpin" : "Pin", chat.id); }
+            }
+            MenuItem {
+                title: chat.muted ? "Unmute" : "Mute";
+                activated => { ChatMenu.act(chat.muted ? "Unmute" : "Mute", chat.id); }
+            }
+            if chat.kind == "direct": MenuItem {
+                title: chat.blocked ? "Unblock" : "Block";
+                activated => { ChatMenu.act(chat.blocked ? "Unblock" : "Block", chat.id); }
+            }
+            if chat.kind != "group": MenuItem {
+                title: "Clear history for me";
+                activated => { ChatMenu.act("Clear", chat.id); }
+            }
+            if chat.kind == "direct": MenuItem {
+                title: "Delete for both";
+                activated => { ChatMenu.act("Delete", chat.id); }
+            }
+        }
+        touch := TouchArea {
+            clicked => { root.clicked(); }
+        }
     }
     HorizontalLayout {
         padding-left: 14px;
@@ -1169,6 +1211,11 @@ component ChatRow inherits Rectangle {
                     horizontal-stretch: 1;
                 }
                 if Theme.density == "minimal": ChatBadges { chat: root.chat; }
+                if chat.muted || chat.pinned || chat.blocked: Text {
+                    text: (chat.blocked ? "⛔" : "") + (chat.muted ? "🔕" : "") + (chat.pinned ? "📌" : "");
+                    font-size: 11px;
+                    accessible-label: (chat.blocked ? "Blocked " : "") + (chat.muted ? "Muted " : "") + (chat.pinned ? "Pinned" : "");
+                }
                 Text {
                     text: chat.time;
                     color: Theme.muted;
@@ -2917,6 +2964,22 @@ component SettingsDialog inherits Dialog {
 }
 
 // "What the server sees" of a chat or a message.
+// "Delete the chat for both of you?" and the like.
+component ConfirmDialog inherits Dialog {
+    card-width: 380px;
+    Heading { text: ChatMenu.question; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 12px;
+        LinkButton { text: "Cancel"; height: 40px; clicked => { Groups.overlay = ""; } }
+        PrimaryButton {
+            text: ChatMenu.confirm-label;
+            horizontal-stretch: 1;
+            background: self.enabled ? Theme.danger : Theme.panel-alt;
+            clicked => { ChatMenu.confirm(); }
+        }
+    }
+}
+
 component ServerViewDialog inherits Dialog {
     card-width: 520px;
     Heading { text: "What the server sees"; }
@@ -3971,6 +4034,7 @@ component ChatScreen inherits Rectangle {
         if Groups.overlay == "settings": SettingsDialog { }
         if Groups.overlay == "photo": PhotoViewer { }
         if Groups.overlay == "forward": ForwardDialog { }
+        if Groups.overlay == "confirm": ConfirmDialog { }
     }
 }
 
