@@ -11,6 +11,7 @@ mod files;
 mod groups;
 mod letters;
 mod looks;
+mod movein;
 mod outbox;
 mod picker;
 mod recovery;
@@ -320,7 +321,11 @@ impl Controller {
 
     /// At start: the remembered session, behind the app lock if there is one.
     pub fn start(&self) {
-        let Some(saved) = self.secrets.session() else {
+        let saved = self
+            .secrets
+            .session()
+            .or_else(|| self.move_in().then(|| self.secrets.session()).flatten());
+        let Some(saved) = saved else {
             if !self.resume_recovery() {
                 self.ui(|w| w.set_screen("login".into()));
             }
@@ -340,10 +345,23 @@ impl Controller {
             user_id: saved.user_id,
             private_key: Zeroizing::new(key),
         }));
+        // An OstrichID from sign-up that wasn't confirmed as written down.
+        let pending = self.secrets.get(movein::PENDING_ID);
+        self.state.lock().unwrap().new_ostrich_id = pending.clone();
         let locked = self.lock().is_locked();
         self.ui(move |w| {
             w.set_username(saved.username.into());
-            w.set_screen(if locked { "lock" } else { "chats" }.into());
+            if let Some(id) = &pending {
+                w.set_new_ostrich_id(id.as_str().into());
+            }
+            w.set_screen(
+                match (locked, pending.is_some()) {
+                    (true, _) => "lock",
+                    (false, true) => "new-id",
+                    (false, false) => "chats",
+                }
+                .into(),
+            );
         });
         if !locked {
             self.signed_in();
@@ -413,6 +431,9 @@ impl Controller {
         };
         let _ = self.secrets.save_session(&stored);
         let new_id = session.new_ostrich_id.clone();
+        if let Some(id) = &new_id {
+            let _ = self.secrets.set(movein::PENDING_ID, id);
+        }
         let username = session.user.username.clone();
         {
             let mut s = self.state.lock().unwrap();
@@ -441,6 +462,7 @@ impl Controller {
 
     fn id_saved(&self) {
         self.state.lock().unwrap().new_ostrich_id = None;
+        self.secrets.remove(movein::PENDING_ID);
         self.ui(|w| {
             w.set_new_ostrich_id("".into());
             w.set_screen("chats".into());
@@ -509,17 +531,22 @@ impl Controller {
     fn unlock(&self) {
         let Some(w) = self.window.upgrade() else { return };
         let pin = w.get_pin().to_string();
+        // Enter on a short or empty field is not an attempt.
+        if pin.chars().count() < ostrich_core::lock::PIN_LENGTH {
+            return;
+        }
         w.set_pin("".into());
         let result = self.lock().enter_pin(&pin, now_ms());
         match result {
             Ok(r @ (PinResult::Unlock | PinResult::Duress)) => {
-                {
+                let pending = {
                     let mut s = self.state.lock().unwrap();
                     s.duress = r == PinResult::Duress;
                     s.opened += 1;
-                }
+                    !s.duress && s.new_ostrich_id.is_some()
+                };
                 w.set_error("".into());
-                w.set_screen("chats".into());
+                w.set_screen(if pending { "new-id" } else { "chats" }.into());
                 self.signed_in();
             }
             Ok(PinResult::Wipe) => self.wipe(),
@@ -578,6 +605,8 @@ impl Controller {
         self.render_picked();
         self.secrets.remove("session");
         self.secrets.remove("device-key");
+        self.secrets.remove(movein::PENDING_ID);
+        self.forget_old_app();
         let dir = self.store.dir().to_owned();
         let _ = std::fs::remove_dir_all(&dir);
         if let Some(acc) = acc {
@@ -602,6 +631,8 @@ impl Controller {
         let _ = self.lock().turn_off();
         let _ = self.store.remove(ostrich_core::lock::DURESS_KEY);
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
+        self.secrets.remove(movein::PENDING_ID);
+        self.forget_old_app();
         self.forget_drafts();
         self.forget_cache();
         if let Some(acc) = &acc {
@@ -1442,6 +1473,7 @@ impl Controller {
                     s.server_offset_ms = conn.server_offset_ms();
                 }
                 c.calls_online();
+                c.finish_move();
                 c.ui(|w| w.set_status("".into()));
                 let open = c.state.lock().unwrap().open.clone();
                 if let Some(open) = open {

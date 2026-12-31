@@ -8,6 +8,7 @@ mod app;
 mod camera;
 mod emoji;
 mod fonts;
+mod legacy;
 mod rtc;
 mod secrets;
 mod tones;
