@@ -271,6 +271,7 @@ impl App {
                 }
             }
             Event::ChatsChanged => self.load_chats(),
+            Event::SettingsChanged { .. } => self.load_synced_look(),
             Event::Other { kind, raw } if kind == "call_incoming" => {
                 let chat_id = raw.pointer("/call/chatId").and_then(|v| v.as_str()).unwrap_or_default();
                 if let Some(chat) = self.chat_by_id(chat_id) {

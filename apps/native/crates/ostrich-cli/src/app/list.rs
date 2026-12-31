@@ -261,8 +261,11 @@ impl App {
                 }
             }
             KeyCode::Char('t') => self.toggle_theme(),
+            KeyCode::Char('s') => self.open_settings(),
             KeyCode::Tab => {
-                if self.chat.is_some() {
+                if self.settings.is_some() {
+                    self.focus = Pane::Settings;
+                } else if self.chat.is_some() {
                     self.focus = Pane::Chat;
                 }
             }

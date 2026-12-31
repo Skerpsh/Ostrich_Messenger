@@ -311,6 +311,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("/", "search chats and messages, or paste a link"),
             ("n", "new chat by @username"),
             ("v", "Saved messages"),
+            ("s", "Settings"),
             ("m", "the chosen chat's menu"),
             ("t", "theme"),
         ],
@@ -403,6 +404,9 @@ impl App {
         if self.prompt.is_some() {
             return "Enter done  Esc cancel".into();
         }
+        if self.focus == super::Pane::Settings && self.settings.is_some() {
+            return self.settings_hints();
+        }
         if self.focus == super::Pane::Chat
             && let Some(c) = &self.chat
         {
@@ -424,7 +428,7 @@ impl App {
         if self.list.searching {
             return "Type a name, @username or a link  Enter open  Esc cancel".into();
         }
-        "↑↓ move  Enter open  / search  n new chat  Ctrl+P commands  ? help  q quit".into()
+        "↑↓ move  Enter open  / search  n new chat  s settings  Ctrl+P commands  ? help  q quit".into()
     }
 
     fn draw_main(&mut self, buf: &mut Buffer) {
@@ -455,7 +459,9 @@ impl App {
             self.draw_list(buf, Rect::new(1, 1, left_w, inner));
         }
         let pane = Rect::new(right_x, 1, right_w, inner);
-        if self.showing_chat() {
+        if self.showing_settings() {
+            self.draw_settings(buf, pane);
+        } else if self.showing_chat() {
             self.draw_chat(buf, pane);
         } else if self.wide() {
             self.draw_empty_pane(buf, pane);
@@ -464,7 +470,8 @@ impl App {
         }
         // A pane's rule meets the frame with ├ ┤ ┼.
         for y in 1..=inner {
-            let rule = |x0: u16, n: u16| n > 0 && (x0..x0 + n).all(|x| buf[(x, y)].symbol() == "─");
+            // A rule may have a column's divider meeting it (Settings).
+            let rule = |x0: u16, n: u16| n > 0 && (x0..x0 + n).all(|x| matches!(buf[(x, y)].symbol(), "─" | "┬"));
             let right_rule = rule(right_x, right_w);
             if self.wide() {
                 let left_rule = rule(1, left_w);

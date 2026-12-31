@@ -347,6 +347,10 @@ impl App {
                 Item::new("New chat", |app| app.start_search("@")).key("n"),
                 Item::new("Saved messages", |app| app.open_saved()).key("v"),
                 Item::new("Search chats and messages", |app| app.start_search("")).key("/"),
+                Item::new("Settings", |app| app.open_settings()).key("s"),
+                Item::new("Change username", |app| app.open_settings_form(super::settings::FormKind::Username)),
+                Item::new("Change password", |app| app.open_settings_form(super::settings::FormKind::Password)),
+                Item::new("Devices", |app| app.open_settings_at("Devices")),
                 Item::new(colors, |app| {
                     app.cfg.colors = if app.cfg.terminal_colors() { "ostrich" } else { "terminal" }.into();
                     app.cfg.save();
@@ -374,8 +378,7 @@ impl App {
                 let mark = if id == self.cfg.accent { "  ✓" } else { "" };
                 Item::new(format!("{}{mark}", a.name), move |app| {
                     app.cfg.accent = id;
-                    app.cfg.save();
-                    app.apply_theme();
+                    app.look_changed();
                 })
             })
             .collect();
@@ -383,7 +386,7 @@ impl App {
     }
 
     /// Opened or scanned, it starts a chat with this account.
-    fn copy_profile_link(&mut self) {
+    pub(super) fn copy_profile_link(&mut self) {
         let Some(u) = &self.user else { return };
         let name: String = u
             .account

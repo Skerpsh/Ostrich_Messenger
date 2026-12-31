@@ -11,6 +11,8 @@ mod list;
 mod menu;
 mod outbox;
 mod realtime;
+mod settings;
+mod synclook;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
@@ -77,6 +79,7 @@ pub enum Stage {
 pub enum Pane {
     List,
     Chat,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +123,15 @@ pub enum Zone {
     Safety,
     SafetyConfirm,
     Prompt,
+    SetClose,
+    SetPart(usize),
+    SetRow(usize),
+    SetTheme(usize),
+    SetAccent(usize),
+    SetBody,
+    SetField(usize),
+    SetSubmit,
+    SetForm,
 }
 
 /// The signed-in account.
@@ -184,6 +196,8 @@ pub struct App {
     pub chats_loaded: bool,
     pub list: list::ListState,
     pub chat: Option<chat::ChatState>,
+    /// Settings, in the chat's place while open.
+    pub settings: Option<settings::SettingsState>,
     pub focus: Pane,
     pub outbox: Vec<outbox::Outgoing>,
     /// Unsent text per chat (while the CLI runs).
@@ -247,6 +261,7 @@ impl App {
             chats_loaded: false,
             list: list::ListState::new(),
             chat: None,
+            settings: None,
             focus: Pane::List,
             outbox: Vec::new(),
             drafts: HashMap::new(),
@@ -354,8 +369,7 @@ impl App {
             return self.show_toast("Ostrich uses the terminal's colors: switch it in Settings → Appearance", false);
         }
         self.cfg.theme = if self.pal.mode == Mode::Dark { "light" } else { "dark" }.into();
-        self.cfg.save();
-        self.apply_theme();
+        self.look_changed();
     }
 
     // --- layout ---
@@ -386,7 +400,11 @@ impl App {
     }
 
     pub fn showing_chat(&self) -> bool {
-        self.chat.is_some() && (self.wide() || self.focus == Pane::Chat)
+        self.chat.is_some() && (self.wide() && self.settings.is_none() || self.focus == Pane::Chat)
+    }
+
+    pub fn showing_settings(&self) -> bool {
+        self.settings.is_some() && (self.wide() || self.focus == Pane::Settings)
     }
 
     pub fn showing_list(&self) -> bool {
@@ -438,6 +456,7 @@ impl App {
         self.chats.clear();
         self.chats_loaded = false;
         self.chat = None;
+        self.settings = None;
         self.menu = None;
         self.outbox.clear();
         self.drafts.clear();
@@ -447,6 +466,7 @@ impl App {
         self.load_chats();
         self.connect();
         self.ensure_signing_key();
+        self.load_synced_look();
     }
 
     fn reset_groups(&mut self) {
@@ -522,6 +542,8 @@ impl App {
         self.user = None;
         self.chats.clear();
         self.chat = None;
+        self.settings = None;
+        self.focus = Pane::List;
         self.outbox.clear();
         self.drafts.clear();
         self.menu = None;
@@ -731,6 +753,7 @@ impl App {
             m.filter.insert(text);
         } else if self.stage == Stage::Auth {
             self.auth.paste(text);
+        } else if self.focus == Pane::Settings && self.settings_paste(text) {
         } else if self.focus == Pane::Chat
             && let Some(c) = &mut self.chat
         {
@@ -793,6 +816,9 @@ impl App {
         if self.safety.is_some() {
             return self.safety_key(key);
         }
+        if self.focus == Pane::Settings && self.settings.is_some() {
+            return self.settings_key(key);
+        }
         if self.focus == Pane::Chat && self.chat.is_some() {
             return self.chat_key(key);
         }
@@ -841,6 +867,7 @@ impl App {
         match self.focus {
             Pane::Chat => self.chat.as_ref().is_some_and(|c| c.selected.is_some()),
             Pane::List => !self.list.searching,
+            Pane::Settings => self.settings.as_ref().is_some_and(|s| s.form.is_none()),
         }
     }
 
@@ -887,10 +914,19 @@ impl App {
         if self.safety.is_some() {
             return self.safety_mouse(ev);
         }
+        // A settings form is over everything.
+        if self.settings.as_ref().is_some_and(|s| s.form.is_some()) {
+            return self.settings_mouse(ev);
+        }
+        if matches!(ev.kind, crossterm::event::MouseEventKind::Down(_)) && self.zone_at(ev.column, ev.row) == Some(Zone::Me) {
+            return self.open_settings();
+        }
         if self.list_mouse(ev) {
             return;
         }
-        if self.showing_chat() {
+        if self.showing_settings() {
+            self.settings_mouse(ev);
+        } else if self.showing_chat() {
             self.chat_mouse(ev);
         }
     }
