@@ -2431,6 +2431,8 @@ component ChatScreen inherits Rectangle {
     in property <string> editing;
     in-out property <string> draft;
     in-out property <string> search;
+    in property <bool> can-open-saved: true;
+    callback open-saved();
     callback open-chat(string);
     callback send();
     callback new-chat(string);
@@ -2499,6 +2501,13 @@ component ChatScreen inherits Rectangle {
                         accessible-label: "Search, or start a chat with a username (Enter)";
                         edited(text) => { root.search-edited(text); }
                         accepted => { root.new-chat(self.text); }
+                    }
+                    if root.can-open-saved: LinkButton {
+                        width: 40px;
+                        y: (parent.height - self.height) / 2;
+                        text: "Saved";
+                        accessible-label: "Saved messages";
+                        clicked => { root.open-saved(); }
                     }
                     LinkButton {
                         width: 74px;
@@ -3466,6 +3475,8 @@ export component AppWindow inherits Window {
     callback id-saved();
     callback copy-id();
     callback unlock();
+    in property <bool> can-open-saved: true;
+    callback open-saved();
     callback open-chat(string);
     callback send();
     callback new-chat(string);
@@ -3537,6 +3548,8 @@ export component AppWindow inherits Window {
         open-chat(id) => { root.open-chat(id); }
         send => { root.send(); }
         new-chat(name) => { root.new-chat(name); }
+        can-open-saved: root.can-open-saved;
+        open-saved => { root.open-saved(); }
         search-edited(text) => { root.search-edited(text); }
         load-older => { root.load-older(); }
         message-action(item, id) => { root.message-action(item, id); }

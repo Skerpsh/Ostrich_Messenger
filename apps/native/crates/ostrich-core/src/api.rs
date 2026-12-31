@@ -610,6 +610,15 @@ impl Client {
         self.post("/api/chats", json!({ "username": username })).await
     }
 
+    /// The account's Saved messages chat (made the first time); its id.
+    pub async fn open_saved_chat(&self) -> Result<String> {
+        let v: Value = self.post("/api/chats/saved", json!({})).await?;
+        v.pointer("/chat/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| ApiError::Invalid("no chat id".into()))
+    }
+
     /// The newest messages of a chat, or those before `before`.
     pub async fn messages(&self, chat_id: &str, before: Option<&str>) -> Result<MessagesPage> {
         let mut path = format!("/api/chats/{}/messages", path_escape(chat_id));
