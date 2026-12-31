@@ -48,13 +48,6 @@ fn format_local(t: SystemTime) -> String {
     )
 }
 
-/// The text older apps show instead, as the apps write it.
-fn fallback(opens: SystemTime) -> String {
-    let format = time::macros::format_description!("[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT");
-    let when = OffsetDateTime::from(opens).format(&format).unwrap_or_default();
-    format!("🔒 {}: it opens on {when}", sealed::SEALED_FALLBACK)
-}
-
 impl Controller {
     pub(super) fn wire_letters(&self, w: &crate::AppWindow) {
         let c = self.clone();
@@ -95,26 +88,7 @@ impl Controller {
     /// The payload sent for a sealed one, and when the server delivers it
     /// (a surprise: only then).
     pub(super) fn seal_payload(inner: &Payload, seal: Seal) -> Result<(Payload, Option<String>), String> {
-        let round = sealed::round_at(seal.at);
-        let r#box = sealed::seal_letter(&payload::encode_payload(inner), round).map_err(|e| e.to_string())?;
-        let opens = sealed::opening_time(round);
-        let deliver_at = seal.surprise.then(|| {
-            OffsetDateTime::from(opens)
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default()
-        });
-        Ok((
-            Payload {
-                text: fallback(opens),
-                sealed: Some(SealedLetter {
-                    round,
-                    r#box,
-                    surprise: seal.surprise,
-                }),
-                ..Default::default()
-            },
-            deliver_at,
-        ))
+        sealed::seal_payload(inner, seal.at, seal.surprise).map_err(|e| e.to_string())
     }
 
     pub(super) fn load_letters(&self, user: &str) {
@@ -221,9 +195,9 @@ mod tests {
         assert!(parse_local("tomorrow").is_none());
         let opens = sealed::opening_time(sealed::round_at(at));
         assert!(
-            fallback(opens).starts_with("🔒 A sealed letter: it opens on Sun, 31 Jan 2027"),
+            sealed::fallback_text(opens).starts_with("🔒 A sealed letter: it opens on Sun, 31 Jan 2027"),
             "{}",
-            fallback(opens)
+            sealed::fallback_text(opens)
         );
     }
 }

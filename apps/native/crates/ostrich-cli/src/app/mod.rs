@@ -10,6 +10,7 @@ mod disappear;
 mod files;
 mod frame;
 mod groups;
+mod letters;
 mod list;
 mod markup;
 mod menu;
@@ -206,6 +207,8 @@ pub struct App {
     pub signed: HashMap<String, SignedGroup>,
     /// Sealed letters opened here: what they held, by message.
     pub opened: HashMap<String, Payload>,
+    /// Sealed letters being opened, or opened, this session.
+    pub letters: letters::Letters,
     /// Contacts' keys as first seen here, and users whose key has changed.
     pub known: KnownKeys,
     pub key_changed: HashSet<String>,
@@ -278,6 +281,7 @@ impl App {
             distrusted: HashSet::new(),
             signed: HashMap::new(),
             opened: HashMap::new(),
+            letters: HashMap::new(),
             known: KnownKeys::default(),
             key_changed: HashSet::new(),
             chats: Vec::new(),
@@ -503,6 +507,7 @@ impl App {
         self.distrusted.clear();
         self.signed.clear();
         self.opened.clear();
+        self.letters.clear();
     }
 
     /// Checks a remembered session with the server: an expired one goes back
@@ -724,6 +729,7 @@ impl App {
             self.save_cache();
         }
         self.flush_outbox();
+        self.open_due_letters();
         if let Some(c) = &mut self.chat
             && c.highlight.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(2))
         {

@@ -59,6 +59,8 @@ pub struct ChatState {
     last_typing: Option<Instant>,
     /// Files to go with the next message; the path being typed for one.
     pub(super) picked: Vec<super::files::Picked>,
+    /// The next message goes sealed until then (and as a surprise).
+    pub(super) seal: Option<(std::time::SystemTime, bool)>,
     pub(super) attaching: bool,
     pub(super) attach: Input,
     pub(super) uploading: bool,
@@ -91,6 +93,7 @@ impl ChatState {
             err: String::new(),
             last_typing: None,
             picked: Vec::new(),
+            seal: None,
             attaching: false,
             attach: Input::new("Path of a file (or drop it here), Enter to add", 4096),
             uploading: false,
@@ -641,11 +644,26 @@ impl App {
             .map(|m| self.reply_preview(chat, &m));
         let id = crypto::new_message_id();
         let ids: Vec<String> = attachments.iter().map(|a| a.id.clone()).collect();
-        let plain = payload::encode_payload(&Payload {
+        let inner = Payload {
             text: text.to_owned(),
             attachments,
             ..Default::default()
-        });
+        };
+        // Sealed: the payload goes time-locked inside the one sent.
+        let seal = self.chat.as_ref().filter(|c| c.id == chat.id).and_then(|c| c.seal);
+        let (inner, deliver_at) = match seal {
+            None => (inner, None),
+            Some((at, surprise)) => match ostrich_core::sealed::seal_payload(&inner, at, surprise) {
+                Ok(sealed) => sealed,
+                Err(e) => {
+                    if let Some(c) = &mut self.chat {
+                        c.err = format!("Not sealed: {e}");
+                    }
+                    return;
+                }
+            },
+        };
+        let plain = payload::encode_payload(&inner);
         let content = match self.me().map(|me| show::encrypt_for(&me, chat, &id, &plain)) {
             Some(Ok(c)) => c,
             Some(Err(e)) => {
@@ -657,9 +675,14 @@ impl App {
             None => return,
         };
         let mentions = self.mentions_in(chat, text);
-        let o = self.new_outgoing(&chat.id, id, content, reply, ids, mentions);
+        let mut o = self.new_outgoing(&chat.id, id, content, reply, ids, mentions);
+        o.message.deliver_at = deliver_at.clone();
+        o.deliver_at = deliver_at;
         self.queue_outgoing(o);
         let Some(c) = &mut self.chat else { return };
+        if seal.is_some() && c.id == chat.id {
+            c.seal = None;
+        }
         c.err.clear();
         c.reply_to = None;
         // One's own message ends the unread part.
@@ -1105,6 +1128,9 @@ impl App {
         if !c.picked.is_empty() {
             h += 1;
         }
+        if c.seal.is_some() {
+            h += 1;
+        }
         if c.attaching {
             return h + 2;
         }
@@ -1366,6 +1392,9 @@ impl App {
                 lines.push(Line::from(self.italic(part, p.muted)));
             }
         }
+        let (over, under) = self.letter_lines(chat, m, shown.own, w);
+        lines.extend(over);
+        lines.extend(under);
         let unreadable = shown.text == crypto::UNREADABLE;
         let text = sanitize(&shown.text);
         if !text.trim().is_empty() {
@@ -1680,6 +1709,11 @@ impl App {
             return;
         }
         if let Some(para) = self.picked_line(w) {
+            put!(&para, 1);
+        }
+        if let Some(line) = self.seal_line(w) {
+            let mut para = Para::default();
+            para.push(line);
             put!(&para, 1);
         }
         let c = self.chat.as_ref().unwrap();

@@ -62,3 +62,38 @@ pub fn open_letter(r#box: &str, round: u64, signature_hex: &str) -> Result<Strin
     tlock_age::decrypt(&mut out, r#box.as_bytes(), &hash, &signature).map_err(|_| Error::Invalid("the letter could not be opened"))?;
     String::from_utf8(out).map_err(|_| Error::Malformed)
 }
+
+/// What older apps show instead of a letter, as the apps write it.
+pub fn fallback_text(opens: SystemTime) -> String {
+    let format =
+        time::format_description::parse_borrowed::<2>("[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT")
+            .expect("constant");
+    let when = time::OffsetDateTime::from(opens).format(&format).unwrap_or_default();
+    format!("🔒 {SEALED_FALLBACK}: it opens on {when}")
+}
+
+/// The payload sent for `inner` sealed until `at`, and when the server is to
+/// deliver it (a surprise: only then).
+pub fn seal_payload(
+    inner: &crate::payload::Payload,
+    at: SystemTime,
+    surprise: bool,
+) -> Result<(crate::payload::Payload, Option<String>), Error> {
+    use crate::payload::{self, Payload, SealedLetter};
+    let round = round_at(at);
+    let r#box = seal_letter(&payload::encode_payload(inner), round)?;
+    let opens = opening_time(round);
+    let deliver_at = surprise.then(|| {
+        time::OffsetDateTime::from(opens)
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default()
+    });
+    Ok((
+        Payload {
+            text: fallback_text(opens),
+            sealed: Some(SealedLetter { round, r#box, surprise }),
+            ..Default::default()
+        },
+        deliver_at,
+    ))
+}
