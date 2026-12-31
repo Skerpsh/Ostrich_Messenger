@@ -111,7 +111,7 @@ impl Controller {
                 let text = if p.text.trim().is_empty() {
                     view::attachments_label(&p.attachments)
                 } else {
-                    p.text.clone()
+                    ostrich_core::markup::plain(&p.text)
                 };
                 if text.to_lowercase().contains(needle) {
                     found.push((

@@ -1,8 +1,270 @@
-//! The apps' text markup, as far as the protocol needs it: the usernames a
+//! The apps' text markup (features/chat/markup.ts): **bold**, *italic* or
+//! _italic_, ~~strikethrough~~, `code`, ```code block```; links and
+//! @mentions are found by themselves. [`parse`] splits a message into
+//! styled parts for showing; [`mentioned_usernames`] gives the usernames a
 //! message mentions, which groups tell the server so it notifies them.
-//! Same rules as the apps (features/chat/markup.ts): "@" not after a
-//! letter, digit, "_" or "@", then a username (3 to 32 of letters, digits,
-//! "_", "." and "-", not starting or ending with "." or "-"); not in code.
+//! Mentions: "@" not after a letter, digit, "_" or "@", then a username (3
+//! to 32 of letters, digits, "_", "." and "-", not starting or ending with
+//! "." or "-"); not in code.
+
+/// How a part of a message is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    /// The address, for a link.
+    pub link: String,
+    /// The username (without "@"), for a mention.
+    pub mention: String,
+}
+
+/// A part of a message with one style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: Style,
+}
+
+/// A formatted part found at [start, end); `content` is what it shows.
+struct Found {
+    start: usize,
+    end: usize,
+    content: String,
+    style: Style,
+    /// Formatting inside is parsed too (not in code and links).
+    inner: bool,
+}
+
+fn at(text: &[char], i: isize) -> char {
+    if i < 0 {
+        return '\0';
+    }
+    text.get(i as usize).copied().unwrap_or('\0')
+}
+
+fn starts_at(text: &[char], i: usize, prefix: &str) -> bool {
+    let p: Vec<char> = prefix.chars().collect();
+    i + p.len() <= text.len() && text[i..i + p.len()] == p[..]
+}
+
+fn mention_at(text: &[char], i: usize) -> Option<Found> {
+    let prev = at(text, i as isize - 1);
+    if is_word(prev) || prev == '@' {
+        return None;
+    }
+    let mut end = i + 1;
+    while end < text.len() && is_name(text[end]) {
+        end += 1;
+    }
+    let run = &text[i + 1..end];
+    if run.len() < 3 || !is_word(run[0]) {
+        return None;
+    }
+    (3..=run.len().min(32)).rev().find_map(|n| {
+        (is_word(run[n - 1]) && !is_word(at(text, (i + 1 + n) as isize))).then(|| {
+            let name: String = run[..n].iter().collect();
+            Found {
+                start: i,
+                end: i + 1 + n,
+                content: format!("@{name}"),
+                style: Style {
+                    mention: name,
+                    ..Default::default()
+                },
+                inner: false,
+            }
+        })
+    })
+}
+
+/// A formatted part that starts exactly at `i`.
+fn found_at(text: &[char], i: usize) -> Option<Found> {
+    let c = text[i];
+    let content = |a: usize, b: usize| text[a..b].iter().collect::<String>();
+    if starts_at(text, i, "```") {
+        for j in i + 4..=text.len().saturating_sub(3) {
+            if starts_at(text, j, "```") {
+                let inside = content(i + 3, j);
+                let inside = inside.strip_prefix('\n').unwrap_or(&inside);
+                let inside = inside.strip_suffix('\n').unwrap_or(inside).to_owned();
+                if !inside.is_empty() {
+                    return Some(Found {
+                        start: i,
+                        end: j + 3,
+                        content: inside,
+                        style: Style {
+                            code: true,
+                            ..Default::default()
+                        },
+                        inner: false,
+                    });
+                }
+            }
+        }
+        return None;
+    }
+    if c == '`' {
+        let mut j = i + 1;
+        while j < text.len() && text[j] != '\n' {
+            if text[j] == '`' {
+                return (j > i + 1).then(|| Found {
+                    start: i,
+                    end: j + 1,
+                    content: content(i + 1, j),
+                    style: Style {
+                        code: true,
+                        ..Default::default()
+                    },
+                    inner: false,
+                });
+            }
+            j += 1;
+        }
+        return None;
+    }
+    if starts_at(text, i, "**") || starts_at(text, i, "~~") {
+        let marker: String = content(i, i + 2);
+        if i + 2 >= text.len() || text[i + 2].is_whitespace() {
+            return None;
+        }
+        let mut j = i + 3;
+        while j + 2 <= text.len() {
+            if starts_at(text, j, &marker) && !text[j - 1].is_whitespace() {
+                let style = if marker == "~~" {
+                    Style {
+                        strike: true,
+                        ..Default::default()
+                    }
+                } else {
+                    Style {
+                        bold: true,
+                        ..Default::default()
+                    }
+                };
+                return Some(Found {
+                    start: i,
+                    end: j + 2,
+                    content: content(i + 2, j),
+                    style,
+                    inner: true,
+                });
+            }
+            j += 1;
+        }
+        return None;
+    }
+    if c == '*' || c == '_' {
+        let (prev, next) = (at(text, i as isize - 1), at(text, i as isize + 1));
+        if is_word(prev) || prev == c || next == '\0' || next.is_whitespace() || next == c {
+            return None;
+        }
+        let mut j = i + 1;
+        while j < text.len() && text[j] != '\n' {
+            if text[j] == c {
+                let (before, after) = (text[j - 1], at(text, j as isize + 1));
+                if !before.is_whitespace() && before != c && !is_word(after) && after != c {
+                    return Some(Found {
+                        start: i,
+                        end: j + 1,
+                        content: content(i + 1, j),
+                        style: Style {
+                            italic: true,
+                            ..Default::default()
+                        },
+                        inner: true,
+                    });
+                }
+                return None;
+            }
+            j += 1;
+        }
+        return None;
+    }
+    if c == '@' {
+        return mention_at(text, i);
+    }
+    if (starts_at(text, i, "http://") || starts_at(text, i, "https://")) && !is_word(at(text, i as isize - 1)) {
+        let mut j = i;
+        while j < text.len() && !text[j].is_whitespace() && !"<>\"".contains(text[j]) {
+            j += 1;
+        }
+        while j > i && ".,;:!?)]}'\"".contains(text[j - 1]) {
+            j -= 1;
+        }
+        let link = content(i, j);
+        if link.chars().count() > "https://".len() {
+            return Some(Found {
+                start: i,
+                end: j,
+                content: link.clone(),
+                style: Style {
+                    link,
+                    ..Default::default()
+                },
+                inner: false,
+            });
+        }
+    }
+    None
+}
+
+fn combine(a: &Style, b: &Style) -> Style {
+    Style {
+        bold: a.bold || b.bold,
+        italic: a.italic || b.italic,
+        strike: a.strike || b.strike,
+        code: a.code || b.code,
+        link: format!("{}{}", a.link, b.link),
+        mention: format!("{}{}", a.mention, b.mention),
+    }
+}
+
+fn parse_styled(text: &[char], outer: &Style, out: &mut Vec<Span>) {
+    let mut plain_from = 0;
+    let mut i = 0;
+    while i < text.len() {
+        let Some(f) = found_at(text, i) else {
+            i += 1;
+            continue;
+        };
+        if f.start > plain_from {
+            out.push(Span {
+                text: text[plain_from..f.start].iter().collect(),
+                style: outer.clone(),
+            });
+        }
+        let style = combine(outer, &f.style);
+        if f.inner && !outer.code {
+            let inner: Vec<char> = f.content.chars().collect();
+            parse_styled(&inner, &style, out);
+        } else {
+            out.push(Span { text: f.content, style });
+        }
+        i = f.end;
+        plain_from = f.end;
+    }
+    if plain_from < text.len() {
+        out.push(Span {
+            text: text[plain_from..].iter().collect(),
+            style: outer.clone(),
+        });
+    }
+}
+
+/// The message in parts, each with its style.
+pub fn parse(text: &str) -> Vec<Span> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    parse_styled(&chars, &Style::default(), &mut out);
+    out
+}
+
+/// The text without the markers, for previews and search.
+pub fn plain(text: &str) -> String {
+    parse(text).into_iter().map(|s| s.text).collect()
+}
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -84,7 +346,86 @@ fn outside_code(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::mentioned_usernames;
+    use super::*;
+
+    fn span(text: &str, style: Style) -> Span {
+        Span { text: text.into(), style }
+    }
+
+    fn bold() -> Style {
+        Style {
+            bold: true,
+            ..Default::default()
+        }
+    }
+
+    fn italic() -> Style {
+        Style {
+            italic: true,
+            ..Default::default()
+        }
+    }
+
+    fn link(l: &str) -> Style {
+        Style {
+            link: l.into(),
+            ..Default::default()
+        }
+    }
+
+    /// The Go CLI's cases (apps/cli/markup_test.go).
+    #[test]
+    fn parses_as_the_apps_do() {
+        let none = Style::default;
+        assert_eq!(parse("a **b** c"), [span("a ", none()), span("b", bold()), span(" c", none())]);
+        let strike = Style {
+            strike: true,
+            ..Default::default()
+        };
+        let code = Style {
+            code: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            parse("_it_ and *it* ~~s~~ `x * y`"),
+            [
+                span("it", italic()),
+                span(" and ", none()),
+                span("it", italic()),
+                span(" ", none()),
+                span("s", strike),
+                span(" ", none()),
+                span("x * y", code.clone()),
+            ]
+        );
+        let both = Style {
+            bold: true,
+            italic: true,
+            ..Default::default()
+        };
+        assert_eq!(parse("**bold _both_**"), [span("bold ", bold()), span("both", both)]);
+        assert_eq!(parse("```\nconst a = 1;\n```"), [span("const a = 1;", code)]);
+        assert_eq!(
+            parse("see https://example.com/a?b=1."),
+            [
+                span("see ", none()),
+                span("https://example.com/a?b=1", link("https://example.com/a?b=1")),
+                span(".", none())
+            ]
+        );
+        assert_eq!(
+            parse("(https://x.org)"),
+            [span("(", none()), span("https://x.org", link("https://x.org")), span(")", none())]
+        );
+        let mention = Style {
+            mention: "anna".into(),
+            ..Default::default()
+        };
+        assert_eq!(parse("hi @anna"), [span("hi ", none()), span("@anna", mention)]);
+        for text in ["snake_case_name", "2 * 3 * 4", "** not bold **", "a_b", "*", "**", "Привет, мир 👋"] {
+            assert_eq!(plain(text), text);
+        }
+    }
 
     #[test]
     fn finds_mentions_as_the_apps_do() {

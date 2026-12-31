@@ -202,7 +202,7 @@ impl App {
                     continue;
                 };
                 let p = me.letter(&m.id, payload::decode_payload(&plain));
-                let mut text = p.text.trim().to_owned();
+                let mut text = ostrich_core::markup::plain(&p.text).trim().to_owned();
                 if text.is_empty() {
                     text = show::attachments_label(&p.attachments);
                 }

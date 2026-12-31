@@ -5408,6 +5408,7 @@ dependencies = [
  "opus-decoder",
  "ostrich-core",
  "pbkdf2 0.12.2",
+ "pulldown-cmark",
  "qrcode",
  "rfd",
  "rodio",

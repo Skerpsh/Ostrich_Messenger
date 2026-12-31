@@ -1521,6 +1521,16 @@ impl Controller {
                 .filter(|_| s.open.is_some())
         };
         match action.as_str() {
+            "link" => {
+                drop(text);
+                if let Some(name) = id.strip_prefix(crate::rich::MENTION) {
+                    self.open_link(invites::Link::User(name.to_owned()));
+                } else if let Some(link) = invites::parse_link(&id) {
+                    self.open_link(link);
+                } else if id.starts_with("https://") || id.starts_with("http://") {
+                    let _ = open::that_detached(&id);
+                }
+            }
             "look" => {
                 drop(text);
                 self.show_look();
