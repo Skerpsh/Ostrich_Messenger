@@ -34,6 +34,8 @@ impl Controller {
         let c = self.clone();
         p.on_submit_flow(move |current, new, repeat| c.submit_flow(current.to_string(), new.to_string(), repeat.to_string()));
         let c = self.clone();
+        p.on_check_pin(move |pin| c.lock().is_pin(&pin).unwrap_or(false));
+        let c = self.clone();
         p.on_set_wipe_after(move |on| {
             let r = c.lock().set_wipe_after_tries(on);
             c.settings_result(r.map_err(|e| e.to_string()), "");
@@ -145,10 +147,15 @@ impl Controller {
                 s.chats
                     .iter()
                     .filter(|c| c.kind != "saved")
-                    .map(|c| ChatChoice {
-                        id: c.id.clone().into(),
-                        title: view::chat_title(&me, c).into(),
-                        picked: picked(&c.id),
+                    .map(|c| {
+                        let title = view::chat_title(&me, c);
+                        ChatChoice {
+                            id: c.id.clone().into(),
+                            initial: view::initial_of(&title).into(),
+                            icon: crate::icons::chat_icon(&c.kind).into(),
+                            title: title.into(),
+                            picked: picked(&c.id),
+                        }
                     })
                     .collect()
             };
@@ -172,6 +179,7 @@ impl Controller {
             p.set_wipe_after_tries(wipe_after && !in_duress);
             p.set_background(background);
             p.set_duress_on(duress_on && !in_duress);
+            p.set_safe_count(safe.iter().filter(|c| c.picked).count().to_string().into());
             p.set_safe_chats(ModelRc::new(VecModel::from(safe)));
             p.set_alert_chats(ModelRc::new(VecModel::from(alert)));
             p.set_alert_on(alert_on);

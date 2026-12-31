@@ -19,3 +19,15 @@ pub fn glyph(name: &str) -> &'static str {
         _ => "",
     }
 }
+
+/// A chat's avatar icon when it has no picture: people for a group, a
+/// bookmark for Saved messages, glasses for an anonymous room; "" (its
+/// letter) for a direct chat.
+pub fn chat_icon(kind: &str) -> &'static str {
+    match kind {
+        "group" => "\u{f49f}",
+        "saved" => "\u{f1a8}",
+        "room" => "\u{f34c}",
+        _ => "",
+    }
+}

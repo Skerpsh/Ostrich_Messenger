@@ -144,6 +144,7 @@ impl Controller {
                     id: c.user_id.clone().into(),
                     title: format!("@{}", c.username).into(),
                     picked: guardians.contains(&c.user_id),
+                    ..Default::default()
                 })
                 .collect()
         };

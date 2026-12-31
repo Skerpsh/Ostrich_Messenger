@@ -248,6 +248,7 @@ impl Controller {
                     id: id.into(),
                     title: title.into(),
                     picked: false,
+                    ..Default::default()
                 })
                 .collect();
             w.global::<Talk>().set_targets(ModelRc::new(VecModel::from(rows)));

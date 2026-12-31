@@ -273,6 +273,9 @@ export struct ChatChoice {
     id: string,
     title: string,
     picked: bool,
+    // The avatar's letter, and its icon for a group or a room.
+    initial: string,
+    icon: string,
 }
 
 // Replying and forwarding.
@@ -348,6 +351,8 @@ export global Prefs {
     in property <int> background: -1;
     in property <bool> duress-on;
     in property <[ChatChoice]> safe-chats;
+    // How many of them are picked.
+    in property <string> safe-count;
     in property <[ChatChoice]> alert-chats;
     in-out property <string> alert-text;
     in property <bool> alert-on;
@@ -363,6 +368,8 @@ export global Prefs {
     in-out property <string> flow;
     callback open();
     callback submit-flow(string, string, string);
+    // The PIN of the lock (not the wipe or duress one).
+    callback check-pin(string) -> bool;
     callback set-wipe-after(bool);
     callback set-background(int);
     callback toggle-safe(string);
@@ -3266,51 +3273,72 @@ component LookDialog inherits Dialog {
 
 // The PINs a change asks for: the current one where it matters, a new one
 // twice.
+// Turning the lock on or off, changing a PIN: one PIN pad per step
+// (app/chats/settings/app-lock.tsx PinFlow).
 component PinFlow inherits VerticalLayout {
-    property <string> current;
-    property <string> new;
-    property <string> repeat;
     property <bool> asks-current: Prefs.flow != "on";
     property <bool> asks-new: Prefs.flow == "on" || Prefs.flow == "change" || Prefs.flow == "wipe-on" || Prefs.flow == "duress-on";
-    spacing: 8px;
+    // "current", "new" or "repeat".
+    property <string> step: root.asks-current ? "current" : "new";
+    property <string> current;
+    property <string> chosen;
+    property <string> pin;
+    property <string> problem;
+    spacing: 20px;
     alignment: start;
-    Heading {
-        text: Prefs.flow == "on" ? "Choose a PIN" : Prefs.flow == "change" ? "Change PIN" : Prefs.flow == "off" ? "Turn off app lock"
-            : Prefs.flow == "wipe-on" ? "Choose a wipe PIN" : Prefs.flow == "wipe-off" ? "Remove the wipe PIN"
-            : Prefs.flow == "duress-on" ? "Choose a duress PIN" : "Turn off Head in the sand";
+    padding-top: 16px;
+    padding-bottom: 8px;
+    function next() {
+        root.problem = "";
+        Prefs.error = "";
+        if (root.step == "current") {
+            if (!Prefs.check-pin(root.pin)) {
+                root.problem = "Wrong PIN";
+                root.pin = "";
+                return;
+            }
+            root.current = root.pin;
+            root.pin = "";
+            if (root.asks-new) {
+                root.step = "new";
+            } else {
+                Prefs.submit-flow(root.current, "", "");
+            }
+            return;
+        }
+        if (root.step == "new") {
+            root.chosen = root.pin;
+            root.pin = "";
+            root.step = "repeat";
+            return;
+        }
+        if (root.pin != root.chosen) {
+            root.problem = "The PINs do not match: choose it again";
+            root.pin = "";
+            root.chosen = "";
+            root.step = "new";
+            return;
+        }
+        root.pin = "";
+        root.step = "new";
+        Prefs.submit-flow(root.current, root.chosen, root.chosen);
     }
-    if Prefs.flow == "wipe-on": Note { text: "Typed at the lock screen, it wipes Ostrich from this device: the session ends and its data goes."; }
-    if Prefs.flow == "duress-on": Note { text: "Typed at the lock screen, it opens Ostrich showing only the chats you choose as safe."; }
-    if root.asks-current: Field {
-        label: "Current PIN";
-        input-type: InputType.password;
-        text <=> root.current;
-    }
-    if root.asks-new: Field {
-        label: "New PIN (4 digits)";
-        input-type: InputType.password;
-        text <=> root.new;
-    }
-    if root.asks-new: Field {
-        label: "The new PIN again";
-        input-type: InputType.password;
-        text <=> root.repeat;
-        accepted => { Prefs.submit-flow(root.current, root.new, root.repeat); }
-    }
-    if Prefs.error != "": Text {
-        text: Prefs.error;
-        color: Theme.danger;
-        wrap: word-wrap;
+    PinPad {
+        title: root.step == "current" ? "Enter your current PIN"
+            : root.step == "new" ? (Prefs.flow == "wipe-on" ? "Choose a wipe PIN" : Prefs.flow == "duress-on" ? "Choose the duress PIN" : "Choose a new PIN")
+            : "Enter it again";
+        message: Prefs.flow == "wipe-on" && root.step == "new" ? "Typed at the lock screen, it wipes Ostrich from this device: the session ends and its data goes."
+            : Prefs.flow == "duress-on" && root.step == "new" ? "Typed at the lock screen, it opens Ostrich showing only the chats you choose as safe." : "";
+        error: root.problem != "" ? root.problem : Prefs.error;
+        pin <=> root.pin;
+        complete => { root.next(); }
     }
     HorizontalLayout {
-        spacing: 12px;
+        alignment: center;
         PrimaryButton {
-            text: "Save";
-            clicked => { Prefs.submit-flow(root.current, root.new, root.repeat); }
-        }
-        SmallButton {
-            y: (parent.height - self.height) / 2;
+            min-width: 160px;
             text: "Cancel";
+            variant: "secondary";
             clicked => { Prefs.flow = ""; Prefs.error = ""; }
         }
     }
@@ -3335,7 +3363,10 @@ component SettingsGroup inherits VerticalLayout {
         background: Theme.panel;
         border-radius: 18px;
         clip: true;
-        @children
+        // Rows one under another.
+        VerticalLayout {
+            @children
+        }
     }
     if root.footer != "": HorizontalLayout {
         padding-left: 14px;
@@ -3508,7 +3539,10 @@ component ToggleRow inherits Rectangle {
     in property <string> hint;
     in-out property <bool> checked;
     callback toggled();
-    min-height: 56px;
+    // The words' width is known, so a long hint wraps and the row grows
+    // with it: the padding, the icon, the switch and the gaps between them.
+    property <length> words-width: root.width - 32px - 20px - 40px - 28px;
+    height: max(56px, words.preferred-height + 20px);
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -3521,17 +3555,19 @@ component ToggleRow inherits Rectangle {
             size: 20px;
             color: Theme.muted;
         }
-        VerticalLayout {
-            horizontal-stretch: 1;
+        words := VerticalLayout {
+            width: root.words-width;
             alignment: center;
             spacing: 2px;
             Text {
+                width: root.words-width;
                 text: root.text;
                 color: Theme.text;
                 font-size: 16px;
                 wrap: word-wrap;
             }
             if root.hint != "": Text {
+                width: root.words-width;
                 text: root.hint;
                 color: Theme.muted;
                 font-size: 13px;
@@ -3842,6 +3878,9 @@ component SettingsPane inherits Rectangle {
     in property <string> username;
     in property <string> own-initial;
     property <string> alert-chat;
+    // The lock page's sub-pages: "" or "chats" (safe chats), "alert".
+    property <string> lock-editing;
+    callback lock();
     background: Theme.bg;
     init => { Prefs.page = ""; }
     // Each page opens at its top.
@@ -3869,6 +3908,8 @@ component SettingsPane inherits Rectangle {
                     clicked => {
                         if (Prefs.flow != "") {
                             Prefs.flow = "";
+                        } else if (root.lock-editing != "") {
+                            root.lock-editing = "";
                         } else if (Prefs.page != "") {
                             Prefs.page = "";
                         } else {
@@ -3907,7 +3948,8 @@ component SettingsPane inherits Rectangle {
                         border-radius: 18px;
                         VerticalLayout {
                             padding: 16px;
-                            PinFlow { }
+                            // A new flow starts from its first step.
+                            if Prefs.flow != "": PinFlow { }
                         }
                     }
                     if Prefs.flow == "" && Prefs.page == "": Rectangle {
@@ -4336,29 +4378,45 @@ component SettingsPane inherits Rectangle {
                                 }
                             }
                         }
-                        if Prefs.page == "lock": VerticalLayout {
+                        // app/chats/settings/app-lock.tsx.
+                        if Prefs.page == "lock" && !Prefs.lock-on: SettingsGroup {
+                            footer: "A 4-digit PIN asked when Ostrich starts and after it was in the background. Only on this device: the PIN never leaves it and is not synced. It locks the screens; it does not encrypt your messages.";
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                Text { text: "Off."; color: Theme.text-soft; font-size: 15px; }
+                                PrimaryButton {
+                                    text: "Turn on app lock";
+                                    icon: Ic.lock-closed-outline;
+                                    clicked => { Prefs.flow = "on"; }
+                                }
+                            }
+                        }
+                        if Prefs.page == "lock" && Prefs.lock-on && root.lock-editing == "": VerticalLayout {
                             spacing: 22px;
                             alignment: start;
                             SettingsGroup {
-                                title: "APP LOCK";
+                                footer: "Asked every time Ostrich starts, and after it was in the background for the time chosen. Only on this device: the PIN never leaves it.";
+                                SettingsRow {
+                                    icon: Ic.keypad-outline;
+                                    text: "Change PIN";
+                                    clicked => { Prefs.flow = "change"; }
+                                }
+                                SettingsDivider { }
+                                SettingsRow {
+                                    icon: Ic.lock-closed-outline;
+                                    text: "Lock now";
+                                    value: "Ctrl L";
+                                    clicked => { root.lock(); }
+                                }
+                            }
+                            SettingsGroup {
+                                title: "LOCK IN THE BACKGROUND";
                                 VerticalLayout {
                                     padding: 16px;
                                     spacing: 12px;
-                                    alignment: start;
-                                    if !Prefs.lock-on: Note { text: "Off. With a PIN, Ostrich opens only after it is typed."; }
-                                    if !Prefs.lock-on: PrimaryButton {
-                                        text: "Turn on app lock";
-                                        clicked => { Prefs.flow = "on"; }
-                                    }
-                                    if Prefs.lock-on: HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        SmallButton { text: "Change PIN"; clicked => { Prefs.flow = "change"; } }
-                                        SmallButton { text: "Turn off app lock"; clicked => { Prefs.flow = "off"; } }
-                                    }
-                                    if Prefs.lock-on: Text { text: "Lock in the background"; color: Theme.text; }
-                                    if Prefs.lock-on: HorizontalLayout {
-                                        spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
                                         alignment: start;
                                         Chip { text: "Never"; selected: Prefs.background == -1; clicked => { Prefs.set-background(-1); } }
                                         Chip { text: "At once"; selected: Prefs.background == 0; clicked => { Prefs.set-background(0); } }
@@ -4366,88 +4424,220 @@ component SettingsPane inherits Rectangle {
                                         Chip { text: "5 min"; selected: Prefs.background == 5; clicked => { Prefs.set-background(5); } }
                                         Chip { text: "1 hour"; selected: Prefs.background == 60; clicked => { Prefs.set-background(60); } }
                                     }
-                                    if Prefs.lock-on: Note {
-                                        text: Prefs.background == -1 ? "Only when Ostrich starts." : Prefs.background == 0 ? "As soon as the window is hidden or minimized."
-                                            : "After " + (Prefs.background == 60 ? "an hour" : Prefs.background + " min") + " with the window hidden or minimized.";
+                                    Text {
+                                        text: Prefs.background == -1 ? "Only when Ostrich starts." : Prefs.background == 0 ? "As soon as you leave Ostrich."
+                                            : "After " + (Prefs.background == 60 ? "an hour" : Prefs.background + " min") + " away from Ostrich.";
                                         color: Theme.muted;
-                                    }
-                                }
-                            }
-                            if Prefs.lock-on && !Prefs.duress: SettingsGroup {
-                                title: "WIPING THIS DEVICE";
-                                VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
-                                    alignment: start;
-                                    if Prefs.lock-on && !Prefs.duress: HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        SmallButton {
-                                            text: Prefs.wipe-on ? "Remove the wipe PIN" : "Set a wipe PIN";
-                                            clicked => { Prefs.flow = Prefs.wipe-on ? "wipe-off" : "wipe-on"; }
-                                        }
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress: Toggle {
-                                        text: "Wipe after 10 wrong PINs";
-                                        checked: Prefs.wipe-after-tries;
-                                        toggled => { Prefs.set-wipe-after(self.checked); }
-                                    }
-                                }
-                            }
-                            if Prefs.lock-on && !Prefs.duress: SettingsGroup {
-                                title: "HEAD IN THE SAND";
-                                VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
-                                    alignment: start;
-                                    if Prefs.lock-on && !Prefs.duress: Note {
-                                        text: "A second PIN that opens Ostrich showing only the chats you choose; the others, Saved messages and new chats from other people stay hidden. Only on this device.";
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress: SmallButton {
-                                        text: Prefs.duress-on ? "Turn off Head in the sand" : "Set up a duress PIN";
-                                        clicked => { Prefs.flow = Prefs.duress-on ? "duress-off" : "duress-on"; }
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Text { text: "Safe chats"; color: Theme.text; }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: VerticalLayout {
-                                        for chat in Prefs.safe-chats: CheckBox {
-                                            text: chat.title;
-                                            checked: chat.picked;
-                                            toggled => { Prefs.toggle-safe(chat.id); }
-                                        }
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Text { text: "Silent alert"; color: Theme.text; }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Note {
-                                        text: "Sent each time the duress PIN opens Ostrich, to a chat that is not shown then.";
-                                    }
-                                    // One under another: a row of them would widen the panel.
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: VerticalLayout {
-                                        spacing: 4px;
-                                        alignment: start;
-                                        for chat in Prefs.alert-chats: HorizontalLayout {
-                                            alignment: start;
-                                            Chip {
-                                                text: chat.title;
-                                                selected: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
-                                                clicked => { root.alert-chat = chat.id; }
-                                            }
-                                        }
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: Input {
-                                        placeholder-text: "The message";
-                                        text <=> Prefs.alert-text;
-                                    }
-                                    if Prefs.lock-on && !Prefs.duress && Prefs.duress-on: HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        SmallButton { text: "Save alert"; clicked => { Prefs.save-alert(root.alert-chat, Prefs.alert-text); } }
-                                        if Prefs.alert-on: SmallButton { text: "Turn off the alert"; clicked => { Prefs.save-alert("", ""); } }
-                                    }
-                                    if Prefs.error != "": Text {
-                                        text: Prefs.error;
-                                        color: Theme.danger;
+                                        font-size: 15px;
                                         wrap: word-wrap;
                                     }
                                 }
+                            }
+                            if !Prefs.duress: SettingsGroup {
+                                title: "WIPING THIS DEVICE";
+                                footer: "Wiping removes everything Ostrich keeps on this device and logs it out; it then looks freshly installed. Your account and messages stay: log in again with your username, password and OstrichID. The wipe PIN wipes at once, as if it were a wrong PIN.";
+                                SettingsRow {
+                                    icon: Ic.flame-outline;
+                                    text: "Wipe PIN";
+                                    value: Prefs.wipe-on ? "On" : "Off";
+                                    clicked => { Prefs.flow = Prefs.wipe-on ? "wipe-off" : "wipe-on"; }
+                                }
+                                SettingsDivider { }
+                                ToggleRow {
+                                    icon: Ic.alert-circle-outline;
+                                    text: "Wipe after 10 wrong PINs";
+                                    hint: "In a row. From the 5th, each wrong PIN also makes the next one wait longer.";
+                                    checked: Prefs.wipe-after-tries;
+                                    toggled => { Prefs.set-wipe-after(self.checked); }
+                                }
+                            }
+                            if !Prefs.duress: SettingsGroup {
+                                title: "HEAD IN THE SAND";
+                                footer: "If someone makes you open Ostrich, type the duress PIN instead of yours: Ostrich opens as usual, showing only the chats you chose; the others, Saved messages and new chats are not there, and Settings shows made-up values for recovery, If I disappear, devices and this lock. It stays so until Ostrich is locked and opened with your PIN. Only on this device.";
+                                if !Prefs.duress-on: SettingsRow {
+                                    icon: Ic.eye-off-outline;
+                                    text: "Set up Head in the sand";
+                                    opens: true;
+                                    clicked => { Prefs.flow = "duress-on"; }
+                                }
+                                if Prefs.duress-on: SettingsRow {
+                                    icon: Ic.keypad-outline;
+                                    text: "Duress PIN";
+                                    value: "On";
+                                    clicked => { Prefs.flow = "duress-on"; }
+                                }
+                                if Prefs.duress-on: SettingsDivider { }
+                                if Prefs.duress-on: SettingsRow {
+                                    icon: Ic.chatbubbles-outline;
+                                    text: "Safe chats";
+                                    value: Prefs.safe-count;
+                                    opens: true;
+                                    clicked => { root.lock-editing = "chats"; }
+                                }
+                                if Prefs.duress-on: SettingsDivider { }
+                                if Prefs.duress-on: SettingsRow {
+                                    icon: Ic.paper-plane-outline;
+                                    text: "Silent alert";
+                                    value: Prefs.alert-on ? "On" : "Off";
+                                    opens: true;
+                                    clicked => { root.lock-editing = "alert"; }
+                                }
+                                if Prefs.duress-on: SettingsDivider { }
+                                if Prefs.duress-on: SettingsRow {
+                                    icon: Ic.close-circle-outline;
+                                    text: "Turn off Head in the sand";
+                                    danger: true;
+                                    clicked => { Prefs.flow = "duress-off"; }
+                                }
+                            }
+                            if Prefs.error != "": Text {
+                                text: Prefs.error;
+                                color: Theme.danger;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                            }
+                            SettingsGroup {
+                                SettingsRow {
+                                    icon: Ic.lock-open-outline;
+                                    text: "Turn off app lock";
+                                    danger: true;
+                                    clicked => { Prefs.flow = "off"; }
+                                }
+                            }
+                        }
+                        // The chats the duress PIN shows.
+                        if Prefs.page == "lock" && Prefs.lock-on && root.lock-editing == "chats": VerticalLayout {
+                            spacing: 22px;
+                            alignment: start;
+                            SettingsGroup {
+                                title: "SAFE CHATS";
+                                footer: "With the duress PIN only these show; the others, and chats that start later with other people, do not. Choose ones you would not mind showing.";
+                                for chat[i] in Prefs.safe-chats: VerticalLayout {
+                                    if i > 0: SettingsDivider { }
+                                    Rectangle {
+                                        height: 56px;
+                                        background: pick-touch.has-hover ? Theme.hover : transparent;
+                                        accessible-role: checkbox;
+                                        accessible-checked: chat.picked;
+                                        accessible-label: chat.title;
+                                        accessible-action-default => { Prefs.toggle-safe(chat.id); }
+                                        pick-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { Prefs.toggle-safe(chat.id); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            spacing: 14px;
+                                            Avatar {
+                                                y: (parent.height - self.height) / 2;
+                                                size: 36px;
+                                                name: chat.initial;
+                                                icon: chat.icon;
+                                            }
+                                            Text {
+                                                text: chat.title;
+                                                color: Theme.text;
+                                                font-size: 16px;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            Icon {
+                                                y: (parent.height - self.height) / 2;
+                                                text: chat.picked ? Ic.checkmark-circle : Ic.ellipse-outline;
+                                                size: 24px;
+                                                color: chat.picked ? Theme.accent : Theme.muted;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            PrimaryButton {
+                                text: "Done";
+                                icon: Ic.checkmark;
+                                clicked => { root.lock-editing = ""; }
+                            }
+                        }
+                        // The silent alert: a message sent when the duress PIN opens Ostrich.
+                        if Prefs.page == "lock" && Prefs.lock-on && root.lock-editing == "alert": VerticalLayout {
+                            spacing: 22px;
+                            alignment: start;
+                            SettingsGroup {
+                                title: "SILENT ALERT: TO WHOM";
+                                footer: "Sent each time the duress PIN opens Ostrich, to a chat that is not shown then.";
+                                for chat[i] in Prefs.alert-chats: VerticalLayout {
+                                    if i > 0: SettingsDivider { }
+                                    alert-row := Rectangle {
+                                        property <bool> chosen: root.alert-chat == "" ? chat.picked : root.alert-chat == chat.id;
+                                        height: 56px;
+                                        background: alert-touch.has-hover ? Theme.hover : transparent;
+                                        accessible-role: button;
+                                        accessible-label: chat.title;
+                                        accessible-action-default => { root.alert-chat = chat.id; }
+                                        alert-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.alert-chat = chat.id; }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            spacing: 14px;
+                                            Avatar {
+                                                y: (parent.height - self.height) / 2;
+                                                size: 36px;
+                                                name: chat.initial;
+                                                icon: chat.icon;
+                                            }
+                                            Text {
+                                                text: chat.title;
+                                                color: Theme.text;
+                                                font-size: 16px;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            Icon {
+                                                y: (parent.height - self.height) / 2;
+                                                text: alert-row.chosen ? Ic.radio-button-on : Ic.radio-button-off;
+                                                size: 22px;
+                                                color: alert-row.chosen ? Theme.accent : Theme.muted;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsGroup {
+                                title: "THE MESSAGE";
+                                VerticalLayout {
+                                    padding: 16px;
+                                    Input {
+                                        placeholder-text: "The message";
+                                        text <=> Prefs.alert-text;
+                                        accessible-label: "The message";
+                                    }
+                                }
+                            }
+                            if Prefs.error != "": Text {
+                                text: Prefs.error;
+                                color: Theme.danger;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                            }
+                            PrimaryButton {
+                                text: "Save";
+                                icon: Ic.checkmark;
+                                clicked => { Prefs.save-alert(root.alert-chat, Prefs.alert-text); root.lock-editing = ""; }
+                            }
+                            if Prefs.alert-on: PrimaryButton {
+                                text: "Turn off the silent alert";
+                                variant: "danger";
+                                clicked => { Prefs.save-alert("", ""); root.lock-editing = ""; }
+                            }
+                            PrimaryButton {
+                                text: "Cancel";
+                                variant: "secondary";
+                                clicked => { root.lock-editing = ""; }
                             }
                         }
                         if Prefs.page == "devices": VerticalLayout {
@@ -6334,6 +6524,7 @@ component ChatScreen inherits Rectangle {
             if Groups.overlay == "rooms": RoomsPane { }
             if Groups.overlay == "settings": SettingsPane {
                 toggle-theme => { root.toggle-theme(); }
+                lock => { root.lock(); }
                 username: root.username;
                 own-initial: root.own-initial;
             }
