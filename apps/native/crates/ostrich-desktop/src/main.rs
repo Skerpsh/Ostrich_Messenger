@@ -8,6 +8,7 @@ mod app;
 mod camera;
 mod emoji;
 mod fonts;
+mod instance;
 mod legacy;
 mod rtc;
 mod secrets;
@@ -32,6 +33,13 @@ fn main() -> Result<(), slint::PlatformError> {
             unsafe { std::env::set_var("SLINT_FONT_PATH", list) };
         }
     }
+    // Another copy runs: it comes up, with the link this one was opened for.
+    let links = instance::links(std::env::args().skip(1));
+    let listener = match instance::claim(&app::data_dir(), &links) {
+        instance::Claim::Other => return Ok(()),
+        instance::Claim::First(listener) => Some(listener),
+        instance::Claim::Alone => None,
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -60,6 +68,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let controller = app::Controller::new(&window, tray.as_ref(), runtime.handle().clone());
     let updater = update::Updater::new(&window, tray.as_ref(), runtime.handle().clone(), &app::data_dir());
     controller.start();
+    if let Some(listener) = listener {
+        let c = controller.clone();
+        instance::listen(listener, move |links| c.open_links(links));
+    }
     let _timers = controller.start_timers();
     if std::env::var_os("OSTRICH_STARTUP_TIMING").is_some() {
         eprintln!("window ready after {:?}", started.elapsed());
@@ -68,7 +80,11 @@ fn main() -> Result<(), slint::PlatformError> {
         // Else in the tray only, until it is opened from there.
         window.show()?;
     }
+    if !links.is_empty() {
+        controller.open_links(links);
+    }
     let result = slint::run_event_loop_until_quit();
+    instance::quitting();
     updater.finish();
     result
 }

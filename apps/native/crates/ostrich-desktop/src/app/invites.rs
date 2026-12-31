@@ -206,6 +206,38 @@ impl Controller {
         });
     }
 
+    /// Links from the command line or from another copy of the app: the
+    /// window comes up, and a link opens once the chats show.
+    pub fn open_links(&self, links: Vec<String>) {
+        let c = self.clone();
+        self.ui(move |w| {
+            let _ = w.show();
+            w.window().set_minimized(false);
+            let link = links.iter().rev().find_map(|l| parse_link(l));
+            if link.is_some() {
+                c.state.lock().unwrap().pending_link = link;
+            }
+            c.take_pending_link(w);
+        });
+    }
+
+    /// Opens the link that waited, once the chats show.
+    pub(super) fn take_pending_link(&self, w: &AppWindow) {
+        if w.get_screen() != "chats" {
+            return;
+        }
+        let link = {
+            let mut s = self.state.lock().unwrap();
+            if s.account.is_none() {
+                return;
+            }
+            s.pending_link.take()
+        };
+        if let Some(link) = link {
+            self.open_link(link);
+        }
+    }
+
     /// Opens a link into Ostrich: an invite shows what it is about, a
     /// profile opens the chat with that user (one's own, Saved messages).
     pub(super) fn open_link(&self, link: Link) {
