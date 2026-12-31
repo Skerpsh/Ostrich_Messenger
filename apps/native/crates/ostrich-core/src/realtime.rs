@@ -86,6 +86,8 @@ pub enum Event {
     Error {
         error: String,
     },
+    /// About a call (calls.rs).
+    Call(crate::calls::CallEvent),
 }
 
 #[derive(Deserialize)]
@@ -120,6 +122,9 @@ struct Raw {
 /// Reads one event; `None` for text that is not an event.
 pub fn parse_event(text: &str) -> Option<Event> {
     let value: Value = serde_json::from_str(text).ok()?;
+    if let Some(call) = crate::calls::CallEvent::read(&value) {
+        return Some(Event::Call(call));
+    }
     let raw: Raw = serde_json::from_value(value.clone()).ok()?;
     Some(match raw.kind.as_str() {
         "joined" => Event::Joined { chat_id: raw.chat_id },
@@ -193,6 +198,9 @@ pub fn parse_event(text: &str) -> Option<Event> {
 
 pub struct Connection {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// The server's clock minus this device's, in ms, from its greeting:
+    /// what both sides of a call compare must not depend on their clocks.
+    server_offset_ms: i64,
 }
 
 impl Connection {
@@ -235,17 +243,28 @@ impl Connection {
             tungstenite::Error::Http(resp) if resp.status() == 401 => ApiError::SessionExpired,
             e => ApiError::Network(format!("websocket connection failed: {e}")),
         })?;
-        let mut conn = Self { ws };
+        let mut conn = Self { ws, server_offset_ms: 0 };
 
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.next_text()).await {
             Ok(Some(text))
                 if serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("type").cloned()) == Some(json!("connected")) =>
             {
+                let time = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| v.get("time").and_then(Value::as_f64));
+                if let Some(time) = time {
+                    conn.server_offset_ms = time as i64 - now_ms();
+                }
                 Ok(conn)
             }
             Ok(Some(text)) => Err(ApiError::Invalid(format!("unexpected websocket response: {text}"))),
             _ => Err(ApiError::Network("the websocket closed before its greeting".into())),
         }
+    }
+
+    /// The server's clock minus this device's, in ms.
+    pub fn server_offset_ms(&self) -> i64 {
+        self.server_offset_ms
     }
 
     async fn next_text(&mut self) -> Option<String> {
@@ -295,4 +314,12 @@ impl Connection {
     pub async fn close(mut self) {
         let _ = self.ws.close(None).await;
     }
+}
+
+/// This device's clock, in ms since 1970.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
 }

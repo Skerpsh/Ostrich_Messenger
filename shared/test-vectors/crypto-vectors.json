@@ -130,5 +130,21 @@
       "47495",
       "72700"
     ]
+  },
+  "calls": {
+    "comment": "Calls (crypto.ts encryptCallSignal, features/calls/handshake.ts): a signal from A to B in a direct chat, and the handshake's sentences (word indexes: adjective, animal, verb, thing).",
+    "chat_id": "11111111-2222-4333-8444-555555555555",
+    "call_id": "6f1c2c1e-3f47-4c8e-9a51-0b8f4f7f2a10",
+    "sender_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "signal_a_to_b": "c1:HciBzyK7EGGaTuO4pF5Ai1OEtTr05vAHCUvMZuj3X02jHMEh08ckcM8pZ1AlBNjkW/qH0Aoyh6JE9yyL9IY=",
+    "signal_plain": "{\"k\":\"mute\",\"on\":true}",
+    "caller_fingerprint": "AA:BB:CC",
+    "callee_fingerprint": "DD:EE:FF",
+    "caller_nonce": "00112233445566778899aabbccddeeff",
+    "callee_nonce": "ffeeddccbbaa99887766554433221100",
+    "caller_phrase": [1, 29, 19, 31],
+    "callee_phrase": [17, 23, 25, 11],
+    "caller_text": "Brave unicorn washes cupcakes",
+    "commitment_of_caller_nonce": "af0a4abc6be483bc2fda0e0869154f34ac9716368be8725fc437481cf277b28d"
   }
 }

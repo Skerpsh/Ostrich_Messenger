@@ -537,3 +537,77 @@ fn sealed_letters_open_both_ways() {
     // Rounds and times.
     assert_eq!(sealed::round_at(sealed::opening_time(round)), round);
 }
+
+#[test]
+fn calls() {
+    use ostrich_core::calls::{self, HandshakeInput, Signal};
+    let v = vectors();
+    let c = &v["calls"];
+    // A signal the app sent from A to B, opened by B.
+    let opened = crypto::decrypt_call_signal(
+        s(c, "signal_a_to_b"),
+        s(c, "chat_id"),
+        s(c, "call_id"),
+        s(c, "sender_id"),
+        &key(&v, "private_key_b"),
+        s(&v, "public_key_a"),
+    );
+    assert_eq!(opened.as_deref(), Some(s(c, "signal_plain")));
+    assert_eq!(
+        Signal::open(
+            s(c, "signal_a_to_b"),
+            s(c, "chat_id"),
+            s(c, "call_id"),
+            s(c, "sender_id"),
+            &key(&v, "private_key_b"),
+            s(&v, "public_key_a"),
+        ),
+        Some(Signal::Mute(true))
+    );
+    // Not for another call.
+    assert!(
+        crypto::decrypt_call_signal(
+            s(c, "signal_a_to_b"),
+            s(c, "chat_id"),
+            s(&v, "message_id"),
+            s(c, "sender_id"),
+            &key(&v, "private_key_b"),
+            s(&v, "public_key_a"),
+        )
+        .is_none()
+    );
+    // And one sealed here opens with the other key the same way.
+    let sealed = Signal::Heard(false)
+        .seal(
+            s(c, "chat_id"),
+            s(c, "call_id"),
+            s(c, "sender_id"),
+            &key(&v, "private_key_a"),
+            s(&v, "public_key_b"),
+        )
+        .unwrap();
+    assert_eq!(
+        Signal::open(
+            &sealed,
+            s(c, "chat_id"),
+            s(c, "call_id"),
+            s(c, "sender_id"),
+            &key(&v, "private_key_b"),
+            s(&v, "public_key_a")
+        ),
+        Some(Signal::Heard(false))
+    );
+
+    let (caller, callee) = calls::handshake_phrases(&HandshakeInput {
+        call_id: s(c, "call_id"),
+        caller_fingerprint: s(c, "caller_fingerprint"),
+        callee_fingerprint: s(c, "callee_fingerprint"),
+        caller_nonce: s(c, "caller_nonce"),
+        callee_nonce: s(c, "callee_nonce"),
+    });
+    let words = |k: &str| -> Vec<u8> { c[k].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u8).collect() };
+    assert_eq!(caller.to_vec(), words("caller_phrase"));
+    assert_eq!(callee.to_vec(), words("callee_phrase"));
+    assert_eq!(calls::phrase_text(caller), s(c, "caller_text"));
+    assert_eq!(calls::commitment(s(c, "caller_nonce")), s(c, "commitment_of_caller_nonce"));
+}
