@@ -19,6 +19,8 @@ const CLIENT_NAMES: Record<string, { name: string; icon: IconName }> = {
   android: { name: "Android", icon: "phone-portrait-outline" },
   macos: { name: "Mac", icon: "laptop-outline" },
   windows: { name: "Windows", icon: "laptop-outline" },
+  // The native desktop app (Windows and Linux).
+  desktop: { name: "Desktop app", icon: "desktop-outline" },
   cli: { name: "Terminal (CLI)", icon: "terminal-outline" },
 };
 

@@ -10,6 +10,12 @@ pub fn glyph(name: &str) -> &'static str {
         "call-outline" => "\u{f1d9}",
         "videocam" => "\u{f60d}",
         "videocam-outline" => "\u{f611}",
+        "globe-outline" => "\u{f350}",
+        "phone-portrait-outline" => "\u{f4b5}",
+        "laptop-outline" => "\u{f3ad}",
+        "desktop-outline" => "\u{f29f}",
+        "terminal-outline" => "\u{f5c9}",
+        "help-circle-outline" => "\u{f37e}",
         _ => "",
     }
 }

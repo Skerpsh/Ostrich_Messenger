@@ -52,15 +52,29 @@ fn read_qr(path: &std::path::Path) -> Option<String> {
         .find_map(|g| g.decode().ok().map(|(_, text)| text))
 }
 
+/// As the other apps name them (features/devices/devices.tsx).
 fn client_label(client: &str) -> String {
     match client {
-        "" => "Unknown device".into(),
-        "desktop" => "Desktop app".into(),
-        "web" => "Web".into(),
-        "ios" => "iPhone".into(),
-        "android" => "Android".into(),
-        "cli" => "Terminal app".into(),
-        other => other.into(),
+        "web" => "Web browser",
+        "ios" => "iPhone / iPad",
+        "android" => "Android",
+        "macos" => "Mac",
+        "windows" => "Windows",
+        "desktop" => "Desktop app",
+        "cli" => "Terminal (CLI)",
+        _ => "Unknown app",
+    }
+    .into()
+}
+
+fn client_icon(client: &str) -> &'static str {
+    match client {
+        "web" => "globe-outline",
+        "ios" | "android" => "phone-portrait-outline",
+        "macos" | "windows" => "laptop-outline",
+        "desktop" => "desktop-outline",
+        "cli" => "terminal-outline",
+        _ => "help-circle-outline",
     }
 }
 
@@ -187,10 +201,16 @@ impl Controller {
                         .map(|s| DeviceItem {
                             id: s.id.clone().into(),
                             name: client_label(&s.client).into(),
+                            icon: crate::icons::glyph(client_icon(&s.client)).into(),
                             detail: if s.current {
                                 "This device".into()
                             } else {
-                                format!("Last used {}", crate::view::short_time(&s.last_used_at)).into()
+                                format!(
+                                    "Active {} · since {}",
+                                    crate::view::short_time(&s.last_used_at),
+                                    ostrich_core::show::numeric_date(&s.created_at)
+                                )
+                                .into()
                             },
                             current: s.current,
                         })

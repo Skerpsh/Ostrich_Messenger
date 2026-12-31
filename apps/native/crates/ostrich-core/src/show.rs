@@ -108,6 +108,13 @@ pub fn long_date(rfc3339: &str) -> Option<String> {
     Some(format!("{} {} {}", t.day(), t.month(), t.year()))
 }
 
+/// "31.12.2026".
+pub fn numeric_date(rfc3339: &str) -> String {
+    local_time(rfc3339)
+        .map(|t| format!("{:02}.{:02}.{}", t.day(), u8::from(t.month()), t.year()))
+        .unwrap_or_default()
+}
+
 /// Milliseconds since 1970 of a time from the server.
 pub fn millis_of(rfc3339: &str) -> Option<u64> {
     let t = OffsetDateTime::parse(rfc3339, &Rfc3339).ok()?;
