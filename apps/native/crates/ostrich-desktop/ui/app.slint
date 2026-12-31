@@ -250,6 +250,21 @@ export global Talk {
 }
 
 // Settings: privacy, the app lock with its wipe and duress PINs, the account.
+// Settings → Account (src/app/account.rs).
+export global AccountForms {
+    // "" or username, password, delete.
+    in-out property <string> form;
+    // When the username can be changed again ("" when it can now).
+    in property <string> username-wait;
+    in-out property <string> error;
+    in-out property <string> notice;
+    in property <bool> busy;
+    in-out property <bool> confirming;
+    callback change-username(string, string);
+    callback change-password(string, string, string);
+    callback delete-account(string, string);
+}
+
 // New versions (src/update.rs).
 export global Updates {
     in property <string> status;
@@ -2400,8 +2415,79 @@ component SettingsDialog inherits Dialog {
                 HorizontalLayout {
                     spacing: 16px;
                     alignment: start;
+                    LinkButton { width: 120px; text: "Change username"; clicked => { AccountForms.form = AccountForms.form == "username" ? "" : "username"; AccountForms.error = ""; AccountForms.notice = ""; AccountForms.confirming = false; } }
+                    LinkButton { width: 120px; text: "Change password"; clicked => { AccountForms.form = AccountForms.form == "password" ? "" : "password"; AccountForms.error = ""; AccountForms.notice = ""; AccountForms.confirming = false; } }
+                }
+                if AccountForms.form == "username": VerticalLayout {
+                    spacing: 8px;
+                    Note { text: "You log in with your username, and others find you by it. It can be changed once every 28 days."; }
+                    if AccountForms.username-wait != "": Note { text: "You can change it again on " + AccountForms.username-wait + "."; }
+                    if AccountForms.username-wait == "": VerticalLayout {
+                        spacing: 8px;
+                        new-name := Field { label: "New username"; placeholder: "@username"; }
+                        name-password := Field {
+                            label: "Password";
+                            input-type: password;
+                            accepted => { AccountForms.change-username(new-name.text, name-password.text); }
+                        }
+                        PrimaryButton {
+                            text: AccountForms.busy ? "Changing…" : "Change username";
+                            enabled: !AccountForms.busy;
+                            clicked => { AccountForms.change-username(new-name.text, name-password.text); }
+                        }
+                    }
+                }
+                if AccountForms.form == "password": VerticalLayout {
+                    spacing: 8px;
+                    Note { text: "Your other devices will be logged out."; }
+                    current-password := Field { label: "Current password"; input-type: password; }
+                    new-password := Field { label: "New password"; input-type: password; }
+                    repeat-password := Field {
+                        label: "Confirm new password";
+                        input-type: password;
+                        accepted => { AccountForms.change-password(current-password.text, new-password.text, repeat-password.text); }
+                    }
+                    PrimaryButton {
+                        text: AccountForms.busy ? "Changing…" : "Change password";
+                        enabled: !AccountForms.busy;
+                        clicked => { AccountForms.change-password(current-password.text, new-password.text, repeat-password.text); }
+                    }
+                }
+                if AccountForms.error != "" && AccountForms.form != "delete": Text { text: AccountForms.error; color: Theme.danger; wrap: word-wrap; }
+                if AccountForms.notice != "": Text { text: AccountForms.notice; color: Theme.online; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
                     LinkButton { width: 60px; text: "Log out"; clicked => { Prefs.logout(); } }
                     if !Prefs.duress: LinkButton { width: 170px; text: "Log out on all devices"; clicked => { Prefs.logout-all(); } }
+                }
+
+                SectionTitle { text: "Danger zone"; }
+                LinkButton {
+                    width: 110px;
+                    text: "Delete account";
+                    clicked => { AccountForms.form = AccountForms.form == "delete" ? "" : "delete"; AccountForms.error = ""; AccountForms.notice = ""; AccountForms.confirming = false; }
+                }
+                if AccountForms.form == "delete": VerticalLayout {
+                    spacing: 8px;
+                    Note { text: "Deletes your account, all your chats (for the people you talk to as well) and your messages. This cannot be undone. Your username becomes free for others."; }
+                    delete-password := Field { label: "Password"; input-type: password; }
+                    delete-id := Field { label: "OstrichID"; placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX"; }
+                    if AccountForms.error != "": Text { text: AccountForms.error; color: Theme.danger; wrap: word-wrap; }
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 8px;
+                        background: delete-touch.has-hover ? Theme.danger.brighter(10%) : Theme.danger;
+                        accessible-role: button;
+                        accessible-label: self.label;
+                        property <string> label: AccountForms.busy ? "Deleting…" : AccountForms.confirming ? "Delete forever?" : "Delete account";
+                        accessible-action-default => { AccountForms.delete-account(delete-password.text, delete-id.text); }
+                        delete-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { if (!AccountForms.busy) { AccountForms.delete-account(delete-password.text, delete-id.text); } }
+                        }
+                        Text { text: parent.label; color: white; font-weight: 600; }
+                    }
                 }
 
                 SectionTitle { text: "About"; }

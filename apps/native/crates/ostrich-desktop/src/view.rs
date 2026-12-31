@@ -85,6 +85,18 @@ pub fn short_time(rfc3339: &str) -> String {
     }
 }
 
+/// "9 January 2027".
+pub fn long_date(rfc3339: &str) -> Option<String> {
+    let t = local_time(rfc3339)?;
+    Some(format!("{} {} {}", t.day(), t.month(), t.year()))
+}
+
+/// Milliseconds since 1970 of a time from the server.
+pub fn millis_of(rfc3339: &str) -> Option<u64> {
+    let t = OffsetDateTime::parse(rfc3339, &Rfc3339).ok()?;
+    u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
 /// "23.10 14:05": a moment that may be another day.
 pub fn date_time(rfc3339: &str) -> String {
     local_time(rfc3339)
