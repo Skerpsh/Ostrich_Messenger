@@ -51,6 +51,7 @@ aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha1 = "0.10"
 interprocess = "2"
+open = "5"
 
 # The camera, for video calls.
 [target.'cfg(target_os = "linux")'.dependencies]
