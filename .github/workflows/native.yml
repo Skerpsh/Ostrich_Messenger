@@ -167,10 +167,12 @@ jobs:
       - name: Over the Electron app
         shell: pwsh
         run: |
-          $dir = "$env:LOCALAPPDATA\Programs\Ostrich"
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\428914a3-43b0-58b2-9d5a-0b4ed496ffdc"
           Invoke-WebRequest -OutFile "$env:RUNNER_TEMP\old.exe" https://github.com/Skerpsh/Ostrich_Messenger/releases/download/v1.5.24/Ostrich-Windows-Setup-1.5.24.exe
           Start-Process -Wait "$env:RUNNER_TEMP\old.exe" -ArgumentList "/S"
+          # Where the Electron app's installer put it (the new one installs there too).
+          $dir = (Get-ItemProperty "HKCU:\Software\428914a3-43b0-58b2-9d5a-0b4ed496ffdc").InstallLocation
+          Write-Host "The Electron app is in $dir"
           if (!(Test-Path "$dir\resources\app.asar")) { throw "the Electron app did not install" }
           Get-Process Ostrich -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process -Wait "$env:RUNNER_TEMP\Ostrich-Windows-Setup-99.0.0.exe" -ArgumentList "/S", "--updated"

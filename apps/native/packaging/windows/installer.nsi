@@ -1,6 +1,7 @@
 ; The Windows installer (NSIS 3), per user and without questions, like the
 ; Electron app's (electron-builder, oneClick, perMachine false). It installs
-; over that app: the same folder (%LOCALAPPDATA%\Programs\Ostrich), program
+; over that app: the same folder (where its installer wrote it down, read
+; below; %LOCALAPPDATA%\Programs\Ostrich on a new install), program
 ; name (Ostrich.exe), shortcuts, uninstall entry and ostrich:// handler, so
 ; pinned shortcuts keep working. The Electron app's data in %APPDATA%\Ostrich
 ; is left for the new app to move in from (src/legacy.rs).

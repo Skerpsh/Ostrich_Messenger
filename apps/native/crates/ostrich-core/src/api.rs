@@ -638,6 +638,38 @@ impl Client {
         self.post("/api/chats", json!({ "username": username })).await
     }
 
+    /// Pins the chat to the top of the list or mutes it, for this account
+    /// only; `None` leaves a setting as it is.
+    pub async fn set_chat_settings(&self, chat_id: &str, pinned: Option<bool>, muted: Option<bool>) -> Result<()> {
+        let mut body = serde_json::Map::new();
+        if let Some(pinned) = pinned {
+            body.insert("pinned".into(), json!(pinned));
+        }
+        if let Some(muted) = muted {
+            body.insert("muted".into(), json!(muted));
+        }
+        let path = format!("/api/chats/{}/settings", path_escape(chat_id));
+        self.request::<Value>(Method::PUT, &path, Some(&Value::Object(body)))
+            .await
+            .map(drop)
+    }
+
+    /// Deletes a chat for both members (`everyone`), or clears its history
+    /// for this account only.
+    pub async fn delete_chat(&self, chat_id: &str, everyone: bool) -> Result<()> {
+        let scope = if everyone { "everyone" } else { "me" };
+        let path = format!("/api/chats/{}?for={scope}", path_escape(chat_id));
+        self.request::<Value>(Method::DELETE, &path, None).await.map(drop)
+    }
+
+    /// Blocks a user (they can no longer write to this account), or
+    /// unblocks them.
+    pub async fn set_blocked(&self, user_id: &str, blocked: bool) -> Result<()> {
+        let method = if blocked { Method::PUT } else { Method::DELETE };
+        let path = format!("/api/users/{}/block", path_escape(user_id));
+        self.request::<Value>(method, &path, None).await.map(drop)
+    }
+
     /// The account's Saved messages chat (made the first time); its id.
     pub async fn open_saved_chat(&self) -> Result<String> {
         let v: Value = self.post("/api/chats/saved", json!({})).await?;

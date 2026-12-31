@@ -254,7 +254,7 @@ entry to carry over.
   22.04 and needs glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36 or newer);
   on older systems the update is refused and the Electron app stays.
 - `windows/installer.nsi` installs per user into the Electron app's folder
-  (`%LOCALAPPDATA%\Programs\Ostrich`) as `Ostrich.exe`, removes the
+  (as its installer wrote it down in the registry) as `Ostrich.exe`, removes the
   Electron files there, and takes over its registry entries (the same
   GUID), shortcuts and `ostrich://` handler. It accepts what the Electron
   updater passes (`/S --updated`, `--force-run`). The app is not
