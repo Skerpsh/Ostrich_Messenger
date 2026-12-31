@@ -64,6 +64,8 @@ struct State {
     /// Who asks to join the open group (admins), and the invite being looked at.
     join_requests: Vec<ostrich_core::groups::FoundUser>,
     invite_token: Option<String>,
+    /// A link that came before the chats were shown (signing in, locked).
+    pending_link: Option<invites::Link>,
     account: Option<Arc<Account>>,
     chats: Vec<Chat>,
     open: Option<String>,
@@ -769,11 +771,13 @@ impl Controller {
         if let Some(tray) = &self.tray {
             let _ = tray.upgrade_in_event_loop(move |t| t.set_unread(total as i32));
         }
+        let c = self.clone();
         self.ui(move |w| {
             w.set_chats(ModelRc::new(VecModel::from(items)));
             w.set_can_open_saved(can_open_saved);
             w.set_unread_total(total as i32);
             w.set_status("".into());
+            c.take_pending_link(w);
         });
     }
 
