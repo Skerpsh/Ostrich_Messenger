@@ -181,6 +181,7 @@ pub fn summary(me: &Me, chat: &Chat, last: &LastMessage) -> String {
         Decrypted::Ok(plain) => {
             let p = me.letter(&last.id, payload::decode_payload(&plain));
             let (text, files) = describe(&p, own);
+            let text = crate::markup::plain(&text);
             let shown = if !text.trim().is_empty() {
                 text
             } else if !p.attachments.is_empty() {

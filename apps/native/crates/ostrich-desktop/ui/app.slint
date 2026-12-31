@@ -148,6 +148,8 @@ export struct MessageItem {
     mine: bool,
     sender: string,
     text: string,
+    // The text with its markup.
+    rich: styled-text,
     time: string,
     edited: bool,
     // "sending", "sent", "read", "failed" (own messages), "" otherwise.
@@ -1511,12 +1513,22 @@ component Bubble inherits HorizontalLayout {
                     color: Theme.text-soft;
                     font-size: 13px;
                 }
-                if message.text != "": Text {
+                if message.text != "" && message.system: Text {
                     text: message.text;
-                    color: message.system ? Theme.muted : Theme.text;
+                    color: Theme.muted;
                     wrap: word-wrap;
-                    font-size: message.system ? 12px : 14px * Theme.text-scale;
-                    horizontal-alignment: message.system ? center : left;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                if message.text != "" && !message.system: StyledText {
+                    text: message.rich;
+                    default-color: Theme.text;
+                    link-color: Theme.accent;
+                    default-font-size: 14px * Theme.text-scale;
+                    selectable: true;
+                    accessible-role: text;
+                    accessible-label: message.text;
+                    link-clicked(link) => { root.action("link", link); }
                 }
                 if message.look: HorizontalLayout {
                     alignment: start;

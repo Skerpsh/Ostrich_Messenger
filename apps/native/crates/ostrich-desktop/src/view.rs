@@ -62,6 +62,7 @@ pub fn message_item(
         id: m.id.clone().into(),
         mine: shown.own,
         sender: shown.sender.into(),
+        rich: crate::rich::styled(if shown.system { "" } else { &shown.text }),
         text: shown.text.into(),
         time: clock(&m.created_at).into(),
         edited: m.edited_at.is_some(),

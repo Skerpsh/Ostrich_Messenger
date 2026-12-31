@@ -10,6 +10,7 @@ mod emoji;
 mod fonts;
 mod instance;
 mod legacy;
+mod rich;
 mod rtc;
 mod secrets;
 mod tones;

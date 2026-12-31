@@ -1369,12 +1369,16 @@ impl App {
         let unreadable = shown.text == crypto::UNREADABLE;
         let text = sanitize(&shown.text);
         if !text.trim().is_empty() {
-            for part in wrap(&text, w) {
-                lines.push(Line::from(if unreadable {
-                    self.italic(part, p.muted)
-                } else {
-                    self.seg(part, p.text)
-                }));
+            if unreadable || shown.system {
+                for part in wrap(&text, w) {
+                    lines.push(Line::from(if unreadable {
+                        self.italic(part, p.muted)
+                    } else {
+                        self.seg(part, p.text)
+                    }));
+                }
+            } else {
+                lines.extend(self.markup_lines(&text, w));
             }
         }
         if !shown.heir_id.is_empty() {

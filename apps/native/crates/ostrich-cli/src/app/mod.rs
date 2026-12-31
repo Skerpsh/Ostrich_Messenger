@@ -10,6 +10,7 @@ mod files;
 mod frame;
 mod groups;
 mod list;
+mod markup;
 mod menu;
 mod outbox;
 mod qr;
