@@ -51,6 +51,17 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// The chats' own looks of the user's, as synced from another device.
+    pub(super) fn set_mine(&mut self, mine: std::collections::HashMap<String, ChatLook>) {
+        self.chats.mine = mine;
+    }
+
+    /// The device's accent and wallpaper and the user's chats' own looks,
+    /// as settings sync sends them.
+    pub(super) fn synced(&self) -> (&str, &Wallpaper, &std::collections::HashMap<String, ChatLook>) {
+        (&self.accent, &self.wallpaper, &self.chats.mine)
+    }
+
     /// The defaults, as after a wipe.
     pub(super) fn wiped() -> Kept {
         Kept {
@@ -245,7 +256,7 @@ impl Controller {
         self.state.lock().unwrap().look.photos.clear();
     }
 
-    fn save_looks(&self) {
+    pub(super) fn save_looks(&self) {
         let (user, data) = {
             let s = self.state.lock().unwrap();
             let Some(acc) = s.account.as_ref() else { return };
@@ -255,6 +266,11 @@ impl Controller {
             let t = e.to_string();
             self.ui(move |w| w.set_status(format!("The chat's look was not saved: {t}").into()));
         }
+    }
+
+    /// Whether this device has a photo for the photo wallpaper.
+    pub(super) fn has_device_photo(&self) -> bool {
+        self.photo(PHOTO_KEY).is_some()
     }
 
     /// A photo of this device's (read once).
@@ -424,6 +440,7 @@ impl Controller {
         };
         if device {
             let _ = self.store.write(ACCENT_KEY, id.as_bytes());
+            self.look_changed();
         }
         self.apply_look();
     }
@@ -467,6 +484,7 @@ impl Controller {
         };
         if device {
             let _ = self.store.write(WALLPAPER_KEY, &serde_json::to_vec(&next).unwrap_or_default());
+            self.look_changed();
         }
         self.apply_look();
     }
@@ -621,6 +639,7 @@ impl Controller {
             };
             self.keep_photo(&photo_key(&user, &draft.chat_id, PhotoOf::Mine), photo);
             self.save_looks();
+            self.look_changed();
             self.ui(|w| w.global::<Groups>().set_overlay("".into()));
             return self.apply_look();
         }

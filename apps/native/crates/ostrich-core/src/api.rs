@@ -755,19 +755,25 @@ impl Client {
 
     // --- synced settings ---
 
-    /// The account's synced settings, decrypted; `None` if none were saved.
-    pub async fn synced_settings(&self, private: &[u8; 32], user_id: &str) -> Result<Option<String>> {
+    /// The account's synced settings, decrypted, with the server's version
+    /// of them (when they were saved); `None` if none were saved.
+    pub async fn synced_settings(&self, private: &[u8; 32], user_id: &str) -> Result<Option<SyncedSettings>> {
         let res: Value = self.get("/api/settings").await?;
-        match res.pointer("/settings/data").and_then(Value::as_str) {
-            Some(data) => Ok(Some(crypto::decrypt_settings(data, private, user_id)?)),
-            None => Ok(None),
-        }
+        let Some(data) = res.pointer("/settings/data").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        Ok(Some(SyncedSettings {
+            plain: crypto::decrypt_settings(data, private, user_id)?,
+            version: version_of(&res["settings"]["updated_at"]),
+        }))
     }
 
-    /// Saves the synced settings, encrypted for the account's devices only.
-    pub async fn save_synced_settings(&self, plain: &str, private: &[u8; 32], user_id: &str) -> Result<()> {
+    /// Saves the synced settings, encrypted for the account's devices only;
+    /// returns their new version.
+    pub async fn save_synced_settings(&self, plain: &str, private: &[u8; 32], user_id: &str) -> Result<String> {
         let body = json!({ "data": crypto::encrypt_settings(plain, private, user_id) });
-        self.request::<Value>(Method::PUT, "/api/settings", Some(&body)).await.map(drop)
+        let res: Value = self.request(Method::PUT, "/api/settings", Some(&body)).await?;
+        Ok(version_of(&res["updated_at"]))
     }
 
     // --- files ---
@@ -940,5 +946,21 @@ impl Client {
         let path = format!("{}/ws", u.path().trim_end_matches('/'));
         u.set_path(&path);
         Ok(u.to_string())
+    }
+}
+
+/// The account's synced settings and the server's version of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncedSettings {
+    pub plain: String,
+    pub version: String,
+}
+
+/// A version as the server sends it (a time, as text or a number).
+pub(crate) fn version_of(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
     }
 }
