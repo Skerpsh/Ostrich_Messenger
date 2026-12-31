@@ -1,0 +1,8 @@
+# Google's prebuilt libwebrtc (calls) links the C runtime statically on
+# Windows, so everything else must too. It also means the app needs no
+# Visual C++ runtime installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
