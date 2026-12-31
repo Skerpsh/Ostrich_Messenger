@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "ostrich-desktop";
+const TRIAL_SERVICE: &str = "ostrich-desktop-trial";
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredSession {
@@ -32,7 +33,9 @@ impl Secrets {
     }
 
     fn entry(name: &str) -> Option<keyring::Entry> {
-        keyring::Entry::new(SERVICE, name).ok()
+        // A trial's profile is its own (app::trial).
+        let service = if crate::app::trial() { TRIAL_SERVICE } else { SERVICE };
+        keyring::Entry::new(service, name).ok()
     }
 
     /// The keyring's Secret Service client runs its own async runtime: it is

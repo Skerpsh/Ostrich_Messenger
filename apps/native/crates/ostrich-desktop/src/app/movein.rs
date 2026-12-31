@@ -111,7 +111,7 @@ impl Controller {
     /// The session works with the server: the old profile goes, with the
     /// key the keyring kept for it.
     pub(super) fn finish_move(&self) {
-        if self.store.read(MOVED_KEY).is_none() {
+        if super::trial() || self.store.read(MOVED_KEY).is_none() {
             return;
         }
         let c = self.clone();
@@ -126,6 +126,10 @@ impl Controller {
 
     /// Wiping or signing out: nothing of the old app stays either.
     pub(super) fn forget_old_app(&self) {
+        // A trial leaves the Electron app alone.
+        if super::trial() {
+            return;
+        }
         if let Some(old) = legacy::find() {
             old.remove();
         }

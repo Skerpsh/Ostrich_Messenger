@@ -214,10 +214,27 @@ pub(super) fn client_config(server: &str) -> ClientConfig {
     config
 }
 
+/// A trial run (`--trial`): this app next to the Electron app, which it
+/// leaves alone. It keeps a profile of its own (its own folder and keyring
+/// entries) and does not move in from the Electron app, so it starts at the
+/// sign-in screen; logging in with a QR code from the Electron app (Settings,
+/// Devices) adds it as a device of its own, to log out on its own later.
+pub fn trial() -> bool {
+    std::env::args().skip(1).any(|a| a == "--trial")
+}
+
 pub fn data_dir() -> std::path::PathBuf {
-    directories::ProjectDirs::from("com", "Ostrich", "Ostrich")
+    let dir = directories::ProjectDirs::from("com", "Ostrich", "Ostrich")
         .map(|d| d.data_local_dir().to_owned())
-        .unwrap_or_else(|| std::env::temp_dir().join("ostrich-desktop"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ostrich-desktop"));
+    if trial() {
+        dir.with_file_name(format!(
+            "{}-trial",
+            dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        ))
+    } else {
+        dir
+    }
 }
 
 fn now_ms() -> u64 {
@@ -388,7 +405,7 @@ impl Controller {
         let saved = self
             .secrets
             .session()
-            .or_else(|| self.move_in().then(|| self.secrets.session()).flatten());
+            .or_else(|| (!trial() && self.move_in()).then(|| self.secrets.session()).flatten());
         let Some(saved) = saved else {
             if !self.resume_recovery() {
                 self.ui(|w| w.set_screen("login".into()));

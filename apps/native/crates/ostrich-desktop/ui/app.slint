@@ -4463,7 +4463,9 @@ component CallPill inherits Rectangle {
 
 export component AppWindow inherits Window {
     in property <string> version;
-    title: "Ostrich";
+    // "Ostrich (trial)" for a trial run (app::trial).
+    in property <string> app-title: "Ostrich";
+    title: root.app-title;
     preferred-width: 1100px;
     preferred-height: 720px;
     min-width: 720px;

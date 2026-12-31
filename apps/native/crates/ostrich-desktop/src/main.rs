@@ -60,6 +60,9 @@ fn main() -> Result<(), slint::PlatformError> {
             .select()?;
     }
     let window = AppWindow::new()?;
+    if app::trial() {
+        window.set_app_title("Ostrich (trial)".into());
+    }
     let hidden = std::env::args().any(|a| a == "--hidden");
     // No tray (a desktop without one): closing the window then quits.
     let tray = AppTray::new().ok();
