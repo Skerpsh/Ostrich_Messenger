@@ -132,6 +132,10 @@ struct State {
     /// Bumped to stop showing a login code; the code being approved here.
     qr_round: u64,
     scanned: Option<(String, String)>,
+    /// The camera while it reads another device's login code, and which
+    /// try it is (a stop ends the try even before the camera is on).
+    scanner: Option<crate::camera::Capture>,
+    scan_round: u64,
     /// Friends whose shares this account keeps; bumped to stop waiting for
     /// the guardians.
     guarding: Vec<ostrich_core::recovery_api::Guarding>,

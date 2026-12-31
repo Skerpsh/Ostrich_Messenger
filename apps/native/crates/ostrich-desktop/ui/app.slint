@@ -373,6 +373,11 @@ export global Devices {
     callback check-code(string);
     callback read-picture();
     callback approve();
+    // Reading the code with the camera, and its picture.
+    in property <bool> scanning;
+    in property <image> camera;
+    callback scan();
+    callback stop-scan();
 }
 
 export struct RequestItem {
@@ -2571,7 +2576,7 @@ component SettingsDialog inherits Dialog {
                         clicked => { Devices.end(device.id); }
                     }
                 }
-                Note { text: "Link a device: on the new device choose \"Log in with a QR code\", then paste the code's text here or open a picture of it (a screenshot will do)."; }
+                Note { text: "Link a device: on the new device choose \"Log in with a QR code\", then scan the code with the camera, paste its text here or open a picture of it (a screenshot will do)."; }
                 LineEdit {
                     placeholder-text: "ostrich-login:…";
                     text <=> Devices.link-code;
@@ -2582,6 +2587,35 @@ component SettingsDialog inherits Dialog {
                     alignment: start;
                     LinkButton { width: 50px; text: "Check"; clicked => { Devices.check-code(Devices.link-code); } }
                     LinkButton { width: 110px; text: "Open a picture"; clicked => { Devices.read-picture(); } }
+                    LinkButton {
+                        width: 130px;
+                        text: Devices.scanning ? "Stop the camera" : "Scan with the camera";
+                        clicked => {
+                            if Devices.scanning {
+                                Devices.stop-scan();
+                            } else {
+                                Devices.scan();
+                            }
+                        }
+                    }
+                }
+                if Devices.scanning: HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 320px;
+                        height: 180px;
+                        border-radius: 8px;
+                        clip: true;
+                        background: #000;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: Devices.camera;
+                            image-fit: contain;
+                            accessible-role: image;
+                            accessible-label: "The camera's picture: hold the other device's login code in front of it";
+                        }
+                    }
                 }
                 if Devices.link-client != "": Text {
                     text: "Log in this device (" + Devices.link-client + ") to your account?";

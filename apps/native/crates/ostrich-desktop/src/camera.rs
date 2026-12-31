@@ -1,5 +1,6 @@
-//! The camera, for video calls: its frames go to the call (libwebrtc's
-//! video source) and to the call screen as this side's picture. On Linux
+//! The camera, for video calls and for reading another device's login
+//! code: its frames go to the call (libwebrtc's video source) and to the
+//! screen as this side's picture, or are searched for a QR code. On Linux
 //! through Video4Linux, on Windows through Media Foundation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,12 @@ use nokhwa::utils::{ApiBackend, CameraFormat, CameraIndex, FrameFormat, Requeste
 /// A picture for the screen: width, height and RGBA bytes.
 pub type Picture = (u32, u32, Vec<u8>);
 
+/// Gets each frame (width, height, RGBA, as the camera sees it).
+type OnFrame = Box<dyn FnMut(u32, u32, &[u8]) + Send>;
+
+/// How often a frame is searched for a QR code.
+const SCAN_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// The camera while it is on; off when dropped.
 pub struct Capture {
     stop: Arc<AtomicBool>,
@@ -25,6 +32,29 @@ impl Capture {
     /// Turns the first camera on; `preview` gets this side's picture
     /// (mirrored, as in a mirror). An error to show if it can't be used.
     pub fn start(preview: impl Fn(Picture) + Send + 'static) -> Result<Capture, String> {
+        Self::start_with(preview, None)
+    }
+
+    /// Turns the first camera on to read a QR code: `found` gets the first
+    /// code's text, once.
+    pub fn scan(preview: impl Fn(Picture) + Send + 'static, found: impl FnOnce(String) + Send + 'static) -> Result<Capture, String> {
+        let mut found = Some(found);
+        let mut last = std::time::Instant::now();
+        let on_frame: OnFrame = Box::new(move |w, h, rgba| {
+            if found.is_none() || last.elapsed() < SCAN_EVERY {
+                return;
+            }
+            last = std::time::Instant::now();
+            if let Some(text) = read_qr(w, h, rgba)
+                && let Some(found) = found.take()
+            {
+                found(text);
+            }
+        });
+        Self::start_with(preview, Some(on_frame))
+    }
+
+    fn start_with(preview: impl Fn(Picture) + Send + 'static, on_frame: Option<OnFrame>) -> Result<Capture, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let to: Arc<Mutex<Option<NativeVideoSource>>> = Arc::default();
         let (ready, started) = mpsc::channel();
@@ -32,7 +62,7 @@ impl Capture {
             let (stop, to) = (stop.clone(), to.clone());
             std::thread::Builder::new()
                 .name("camera".into())
-                .spawn(move || run(&stop, &to, &ready, &preview))
+                .spawn(move || run(&stop, &to, &ready, &preview, on_frame))
                 .map_err(|e| e.to_string())?
         };
         match started.recv() {
@@ -69,7 +99,27 @@ pub fn count() -> usize {
     nokhwa::query(ApiBackend::Auto).map(|c| c.len()).unwrap_or(0)
 }
 
-fn run(stop: &AtomicBool, to: &Mutex<Option<NativeVideoSource>>, ready: &mpsc::Sender<Result<(), String>>, preview: &dyn Fn(Picture)) {
+/// The text of the first QR code in an RGBA frame.
+fn read_qr(w: u32, h: u32, rgba: &[u8]) -> Option<String> {
+    let luma = image::GrayImage::from_fn(w, h, |x, y| {
+        let i = ((y * w + x) * 4) as usize;
+        let (r, g, b) = (u32::from(rgba[i]), u32::from(rgba[i + 1]), u32::from(rgba[i + 2]));
+        image::Luma([((r * 299 + g * 587 + b * 114) / 1000) as u8])
+    });
+    let mut prepared = rqrr::PreparedImage::prepare(luma);
+    prepared
+        .detect_grids()
+        .into_iter()
+        .find_map(|g| g.decode().ok().map(|(_, text)| text))
+}
+
+fn run(
+    stop: &AtomicBool,
+    to: &Mutex<Option<NativeVideoSource>>,
+    ready: &mpsc::Sender<Result<(), String>>,
+    preview: &dyn Fn(Picture),
+    mut on_frame: Option<OnFrame>,
+) {
     if count() == 0 {
         let _ = ready.send(Err("No camera found".into()));
         return;
@@ -96,6 +146,9 @@ fn run(stop: &AtomicBool, to: &Mutex<Option<NativeVideoSource>>, ready: &mpsc::S
         let (w, h) = (res.width(), res.height());
         if let Some(source) = to.lock().unwrap().as_ref() {
             source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, to_i420(&rgba, w, h)));
+        }
+        if let Some(on_frame) = on_frame.as_mut() {
+            on_frame(w, h, &rgba);
         }
         // The screen's picture, up to 15 a second.
         if shown.elapsed().as_millis() >= 66 {
@@ -198,6 +251,31 @@ mod tests {
         assert!(rgba[0..3].iter().all(|&c| c >= 250));
         assert!(rgba[8] > 240 && rgba[9] < 15 && rgba[10] < 15);
         assert_eq!(rgba[11], 255);
+    }
+
+    #[test]
+    fn reads_a_login_code_in_a_frame() {
+        let text = "ostrich-login:abc123:def456";
+        let code = qrcode::QrCode::new(text.as_bytes()).unwrap();
+        let (n, scale, quiet) = (code.width() as u32, 6u32, 4u32);
+        // A grey 640x480 frame with the code somewhere in it.
+        let (w, h) = (640u32, 480u32);
+        let mut rgba = vec![128u8; (w * h * 4) as usize];
+        let colors = code.to_colors();
+        let side = (n + 2 * quiet) * scale;
+        for y in 0..side {
+            for x in 0..side {
+                let (mx, my) = ((x / scale) as i64 - quiet as i64, (y / scale) as i64 - quiet as i64);
+                let dark = (0..n as i64).contains(&mx)
+                    && (0..n as i64).contains(&my)
+                    && colors[(my as u32 * n + mx as u32) as usize] == qrcode::Color::Dark;
+                let i = (((y + 100) * w + x + 150) * 4) as usize;
+                let v = if dark { 20 } else { 235 };
+                rgba[i..i + 3].fill(v);
+            }
+        }
+        assert_eq!(read_qr(w, h, &rgba).as_deref(), Some(text));
+        assert_eq!(read_qr(w, h, &vec![128u8; (w * h * 4) as usize]), None);
     }
 
     #[test]
