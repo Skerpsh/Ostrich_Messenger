@@ -22,8 +22,9 @@ const MOVED_KEY: &str = "moved-from-electron";
 pub(super) const PENDING_ID: &str = "pending-id";
 
 /// Device settings kept under the same names.
-const SETTINGS: [&str; 4] = [
+const SETTINGS: [&str; 5] = [
     THEME_KEY,
+    super::prefs::PERSONALIZATION_KEY,
     super::looks::ACCENT_KEY,
     super::settings::NOTIFY_KEY,
     super::settings::PREVIEWS_KEY,
@@ -98,6 +99,12 @@ impl Controller {
             return false;
         }
         let _ = self.store.write(MOVED_KEY, b"1");
+        // The theme and the look came over after the window was drawn.
+        let c = self.clone();
+        self.ui(move |w| {
+            super::set_dark(w, c.store.read_string(THEME_KEY).as_deref() != Some("light"));
+            c.apply_prefs(w);
+        });
         true
     }
 
