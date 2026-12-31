@@ -302,6 +302,14 @@ export global Updates {
     callback install();
 }
 
+// Tor mode (src/tor.rs): set in Settings; the app then starts again.
+export global TorMode {
+    in property <bool> on;
+    // On, but Tor did not answer when the app started: offline.
+    in property <bool> missing;
+    callback set(bool);
+}
+
 export global Prefs {
     in property <string> version;
     // Opened with the duress PIN: a plain app lock shows, nothing else of it.
@@ -557,6 +565,13 @@ export global Call {
     callback toggle-camera();
     // -1: none of these.
     callback pick(int);
+    // Tor mode: the question before a call connects outside Tor: "" (none),
+    // "call" or "answer"; tor-go() goes ahead.
+    in-out property <string> tor-ask;
+    in property <string> tor-title;
+    in property <string> tor-text;
+    in property <string> tor-label;
+    callback tor-go();
 }
 
 // Groups and keys: the open chat's banner, its safety code, the group's
@@ -2468,6 +2483,19 @@ component SettingsDialog inherits Dialog {
                     toggled => { Prefs.set-privacy(Prefs.show-presence, self.checked); }
                 }
 
+                SectionTitle { text: "Tor"; }
+                Switch {
+                    text: "Connect through Tor";
+                    checked: TorMode.on;
+                    toggled => { TorMode.set(self.checked); }
+                }
+                Note { text: "Needs Tor on this computer: the Tor service, or Tor Browser open. Ostrich restarts."; }
+                if TorMode.missing: Note {
+                    text: "Tor is not running on this computer, so Ostrich stays offline. Start Tor or open Tor Browser, then restart Ostrich.";
+                    color: Theme.danger;
+                }
+                Note { text: "Through Tor, the server does not see your IP address. It still knows your account, when you are online and who you talk to. Calls cannot go through Tor: each one asks first, as it shows your IP address to the other person or the call server."; }
+
                 SectionTitle { text: "App lock"; }
                 if !Prefs.lock-on: Note { text: "Off. With a PIN, Ostrich opens only after it is typed."; }
                 if !Prefs.lock-on: PrimaryButton {
@@ -3004,6 +3032,39 @@ component SettingsDialog inherits Dialog {
                     if Updates.ready: LinkButton { width: 140px; text: "Restart to update"; clicked => { Updates.install(); } }
                 }
                 AboutSlint { }
+            }
+        }
+    }
+}
+
+// Tor mode: "Call outside Tor?" before a call is set up (app/calls.rs).
+component TorCallDialog inherits Rectangle {
+    background: #00000080;
+    TouchArea {
+        clicked => { Call.tor-ask = ""; }
+    }
+    Rectangle {
+        width: 400px;
+        height: content.preferred-height;
+        background: Theme.panel;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.panel-alt;
+        // Clicks on the card do not reach the backdrop.
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Heading { text: Call.tor-title; }
+            Note { text: Call.tor-text; }
+            HorizontalLayout {
+                spacing: 12px;
+                LinkButton { text: "Cancel"; height: 40px; clicked => { Call.tor-ask = ""; } }
+                PrimaryButton {
+                    text: Call.tor-label;
+                    horizontal-stretch: 1;
+                    clicked => { Call.tor-go(); }
+                }
             }
         }
     }
@@ -4537,6 +4598,7 @@ export component AppWindow inherits Window {
         x: (parent.width - self.width) / 2;
         y: 64px;
     }
+    if root.screen == "chats" && (Call.tor-ask == "call" || (Call.tor-ask == "answer" && Call.phase == "incoming")): TorCallDialog { }
 }
 
 // The icon in the tray: the window hides there when closed, so messages keep

@@ -130,13 +130,26 @@ struct Session {
     notice_until: Option<Instant>,
 }
 
+/// A call that waits for "Call anyway" or "Answer anyway" in Tor mode;
+/// `video`: with the camera on.
+#[derive(Clone, Copy)]
+enum Ask {
+    Call(bool),
+    Answer(bool),
+}
+
+/// The call asked about, and for an answer the incoming call's id.
+static TOR_ASK: std::sync::Mutex<Option<(Ask, Option<String>)>> = std::sync::Mutex::new(None);
+
 impl Controller {
     pub(super) fn wire_calls(&self, w: &AppWindow) {
         let g = w.global::<CallUi>();
         let c = self.clone();
-        g.on_start(move |video| c.start_call(video));
+        g.on_start(move |video| c.ask_outside_tor(Ask::Call(video)));
         let c = self.clone();
-        g.on_accept(move |video| c.to_call(Input::Accept(video)));
+        g.on_accept(move |video| c.ask_outside_tor(Ask::Answer(video)));
+        let c = self.clone();
+        g.on_tor_go(move || c.tor_go());
         let c = self.clone();
         g.on_decline(move || c.to_call(Input::Decline));
         let c = self.clone();
@@ -147,6 +160,66 @@ impl Controller {
         g.on_toggle_camera(move || c.to_call(Input::ToggleCamera));
         let c = self.clone();
         g.on_pick(move |i| c.to_call(Input::Pick(usize::try_from(i).ok())));
+    }
+
+    /// Tor mode: calls cannot go through Tor (WebRTC sends audio and video
+    /// over UDP, which Tor does not carry), so starting or answering one
+    /// shows this device's IP address to the other person, or to the call
+    /// server when it relays. Each call asks first; nothing of it is set up
+    /// before the user agrees (an incoming call's offer is only read until
+    /// it is answered). Without Tor mode, straight on.
+    fn ask_outside_tor(&self, ask: Ask) {
+        if !crate::tor::on() {
+            return self.go(ask);
+        }
+        let (peer, call_id) = {
+            let s = self.state.lock().unwrap();
+            match ask {
+                Ask::Call(_) => (s.open_chat().map(|c| c.username.clone()), None),
+                Ask::Answer(_) => (None, s.call.as_ref().map(|c| c.id.clone())),
+            }
+        };
+        if matches!(ask, Ask::Answer(_)) && call_id.is_none() {
+            return;
+        }
+        *TOR_ASK.lock().unwrap() = Some((ask, call_id));
+        self.ui(move |w| {
+            let g = w.global::<CallUi>();
+            let peer = peer.unwrap_or_else(|| g.get_peer().trim_start_matches('@').to_owned());
+            let answering = matches!(ask, Ask::Answer(_));
+            g.set_tor_title(if answering { "Answer outside Tor?" } else { "Call outside Tor?" }.into());
+            g.set_tor_text(
+                format!(
+                    "Calls can't go through Tor. This call connects without it, and @{peer} or the call server will see your IP address. Your messages keep going through Tor."
+                )
+                .into(),
+            );
+            g.set_tor_label(if answering { "Answer anyway" } else { "Call anyway" }.into());
+            g.set_tor_ask(if answering { "answer" } else { "call" }.into());
+        });
+    }
+
+    /// Agreed to the question above: the call goes ahead, if it is still
+    /// the one asked about.
+    fn tor_go(&self) {
+        self.ui(|w| w.global::<CallUi>().set_tor_ask("".into()));
+        let Some((ask, call_id)) = TOR_ASK.lock().unwrap().take() else {
+            return;
+        };
+        if let Some(id) = call_id {
+            let same = self.state.lock().unwrap().call.as_ref().is_some_and(|c| c.id == id);
+            if !same {
+                return;
+            }
+        }
+        self.go(ask);
+    }
+
+    fn go(&self, ask: Ask) {
+        match ask {
+            Ask::Call(video) => self.start_call(video),
+            Ask::Answer(video) => self.to_call(Input::Accept(video)),
+        }
     }
 
     fn to_call(&self, input: Input) {

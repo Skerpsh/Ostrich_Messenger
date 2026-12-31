@@ -285,7 +285,8 @@ impl Updater {
     /// The newer release's file, downloaded and checked; None when this
     /// is the latest.
     async fn fetch(&self, kind: &Kind) -> Result<Option<(String, PathBuf)>, String> {
-        let client = release::client(concat!("Ostrich/", env!("CARGO_PKG_VERSION")));
+        let client = release::client(concat!("Ostrich/", env!("CARGO_PKG_VERSION")), crate::tor::proxy())
+            .ok_or("the connection could not be set up")?;
         let tag = release::latest_tag(&client).await.map_err(|e| e.to_string())?;
         if !release::newer(&tag, version()) {
             return Ok(None);

@@ -44,6 +44,11 @@ fn profile_dir() -> Option<PathBuf> {
     }
 }
 
+/// The Electron app's Tor mode setting (main.js), in its profile.
+pub fn tor_file() -> Option<PathBuf> {
+    profile_dir().map(|d| d.join("tor.json"))
+}
+
 /// The Electron app's profile, if it left one with data.
 pub fn find() -> Option<OldApp> {
     let dir = profile_dir()?;

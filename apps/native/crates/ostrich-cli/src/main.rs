@@ -36,6 +36,8 @@ Usage: ostrich [--version | --help]
 Environment:
   OSTRICH_SERVER=URL           use another server
   OSTRICH_NO_UPDATE_CHECK=1    do not look for new releases
+  OSTRICH_TOR=1                connect through Tor (127.0.0.1:9050)
+  OSTRICH_TOR=HOST:PORT        through another Tor SOCKS port, e.g. 127.0.0.1:9150
 ";
 
 fn main() {
@@ -54,6 +56,10 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if let Err(e) = server::tor_proxy() {
+        eprintln!("ostrich: {e}");
+        std::process::exit(2);
     }
     // The "system" theme follows the terminal's background, asked before
     // the program takes over the terminal.

@@ -58,7 +58,7 @@ pub async fn check() -> Option<Outcome> {
     if version() == "dev" || std::env::var_os("OSTRICH_NO_UPDATE_CHECK").is_some() {
         return None;
     }
-    let client = release::client(&format!("Ostrich-CLI/{}", version()));
+    let client = release::client(&format!("Ostrich-CLI/{}", version()), crate::server::proxy())?;
     let tag = release::latest_tag(&client).await.ok()?;
     if !release::newer(&tag, version()) {
         return None;

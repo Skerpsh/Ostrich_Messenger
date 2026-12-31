@@ -5,11 +5,11 @@
 
 use std::time::Duration;
 
-use ostrich_core::api::{self, ApiError, Client, ClientConfig, LinkAnswer};
+use ostrich_core::api::{self, ApiError, Client, LinkAnswer};
 use ostrich_core::crypto;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use super::{CLIENT_NAME, Controller, error_text};
+use super::{Controller, client_config, error_text};
 use crate::{DeviceItem, Devices};
 
 const POLL: Duration = Duration::from_secs(2);
@@ -119,7 +119,7 @@ impl Controller {
     /// Shows a code and asks every two seconds whether a device approved
     /// it; an expired code is replaced by a new one.
     async fn qr_login(&self, round: u64) {
-        let anon = match Client::new(ClientConfig::new(&self.server, CLIENT_NAME)) {
+        let anon = match Client::new(client_config(&self.server)) {
             Ok(a) => a,
             Err(e) => return self.qr_failed(round, error_text(&e)),
         };

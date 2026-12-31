@@ -207,6 +207,13 @@ pub struct Controller {
     player: Arc<crate::voice::Player>,
 }
 
+/// How this app talks to `server`: through Tor in Tor mode (tor.rs).
+pub(super) fn client_config(server: &str) -> ClientConfig {
+    let mut config = ClientConfig::new(server, CLIENT_NAME);
+    config.proxy = crate::tor::proxy().map(str::to_owned);
+    config
+}
+
 pub fn data_dir() -> std::path::PathBuf {
     directories::ProjectDirs::from("com", "Ostrich", "Ostrich")
         .map(|d| d.data_local_dir().to_owned())
@@ -281,6 +288,27 @@ impl Controller {
     fn wire(&self, w: &AppWindow) {
         set_dark(w, self.store.read_string(THEME_KEY).as_deref() != Some("light"));
         w.set_version(crate::update::version().into());
+
+        // Tor mode: saved, then the app starts again to connect the new way.
+        let tor = w.global::<crate::TorMode>();
+        tor.set_on(crate::tor::on());
+        tor.set_missing(crate::tor::on() && !crate::tor::running());
+        let c = self.clone();
+        tor.on_set(move |on| {
+            if on == crate::tor::on() {
+                return;
+            }
+            match crate::tor::save(&data_dir(), on) {
+                Ok(()) => {
+                    crate::tor::restart_later();
+                    let _ = slint::quit_event_loop();
+                }
+                Err(e) => c.ui(move |w| {
+                    w.global::<crate::TorMode>().set_on(!on);
+                    w.set_status(format!("Could not save: {e}").into());
+                }),
+            }
+        });
 
         let c = self.clone();
         w.on_login(move || c.login());
@@ -372,7 +400,7 @@ impl Controller {
             self.ui(|w| w.set_screen("login".into()));
             return;
         };
-        let client = match Client::new(ClientConfig::new(&saved.server, CLIENT_NAME)) {
+        let client = match Client::new(client_config(&saved.server)) {
             Ok(c) => c.with_token(&saved.token),
             Err(_) => return,
         };
@@ -421,7 +449,7 @@ impl Controller {
         w.set_error("".into());
         let c = self.clone();
         self.rt.spawn(async move {
-            let anon = match Client::new(ClientConfig::new(&c.server, CLIENT_NAME)) {
+            let anon = match Client::new(client_config(&c.server)) {
                 Ok(a) => a,
                 Err(e) => return c.fail_login(error_text(&e)),
             };
@@ -457,7 +485,7 @@ impl Controller {
         w.set_error("".into());
         let c = self.clone();
         self.rt.spawn(async move {
-            let anon = match Client::new(ClientConfig::new(&c.server, CLIENT_NAME)) {
+            let anon = match Client::new(client_config(&c.server)) {
                 Ok(a) => a,
                 Err(e) => return c.fail_login(error_text(&e)),
             };
