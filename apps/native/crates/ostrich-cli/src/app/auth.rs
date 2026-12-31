@@ -22,7 +22,7 @@ pub fn clean_username(input: &str) -> String {
 
 const MIN_PASSWORD: usize = 8;
 
-const USERNAME: usize = 0;
+pub(super) const USERNAME: usize = 0;
 const PASSWORD: usize = 1;
 const CONFIRM: usize = 2;
 const OSTRICH_ID: usize = 3;
@@ -41,6 +41,8 @@ pub struct AuthState {
     /// Logging in with a QR code instead.
     pub qr: Option<super::qrlogin::QrLogin>,
     pub qr_round: u64,
+    /// Recovering the account through friends instead.
+    pub recover: Option<super::recoverlogin::RecoverLogin>,
 }
 
 impl AuthState {
@@ -60,6 +62,7 @@ impl AuthState {
             notice: String::new(),
             qr: None,
             qr_round: 0,
+            recover: None,
         }
     }
 
@@ -73,6 +76,7 @@ impl AuthState {
         self.notice.clear();
         self.focus = 0;
         self.qr = None;
+        self.recover = None;
     }
 
     /// The inputs of the form shown, in order.
@@ -105,6 +109,9 @@ impl App {
         if self.auth.qr.is_some() {
             return self.qr_login_key(key);
         }
+        if self.auth.recover.is_some() {
+            return self.recover_login_key(key);
+        }
         let a = &mut self.auth;
         if a.loading {
             return;
@@ -112,6 +119,7 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('l') if ctrl => self.start_qr_login(),
+            KeyCode::Char('f') if ctrl && !a.register => self.start_recover_login(),
             KeyCode::Tab => a.set_mode(!a.register),
             KeyCode::Char('r') if ctrl => a.remember = !a.remember,
             KeyCode::Esc if a.register => a.set_mode(false),
@@ -134,6 +142,9 @@ impl App {
         if self.auth.qr.is_some() {
             return self.qr_login_mouse(ev);
         }
+        if self.auth.recover.is_some() {
+            return self.recover_login_mouse(ev);
+        }
         if self.auth.loading || ev.kind != MouseEventKind::Down(MouseButton::Left) {
             return;
         }
@@ -143,6 +154,7 @@ impl App {
             Some(Zone::AuthRemember) => self.auth.remember = !self.auth.remember,
             Some(Zone::AuthField(i)) => self.auth.focus = i,
             Some(Zone::AuthQr) => self.start_qr_login(),
+            Some(Zone::AuthRecover) => self.start_recover_login(),
             _ => {}
         }
     }
@@ -246,6 +258,12 @@ impl App {
         if std::mem::take(&mut self.remember_later) {
             self.remember_session();
         }
+        if std::mem::take(&mut self.recovered) {
+            self.show_toast(
+                "You have a new OstrichID, so your guardians were reset: choose them again in Settings → Recovery through friends",
+                false,
+            );
+        }
     }
 
     fn copy_ostrich_id(&mut self) {
@@ -264,6 +282,9 @@ impl App {
     pub(super) fn draw_auth(&mut self, buf: &mut Buffer) {
         if self.auth.qr.is_some() {
             return self.draw_qr_login(buf);
+        }
+        if self.auth.recover.is_some() {
+            return self.draw_recover_login(buf);
         }
         let w = self.card_width();
         let inner = w - 4;
@@ -327,13 +348,17 @@ impl App {
         if !a.register {
             body.blank();
             body.push_zone(self.link("Ctrl+L", "Log in with a QR code", inner, !a.loading), Zone::AuthQr);
+            body.push_zone(
+                self.link("Ctrl+F", "Lost your OstrichID? Recover with friends", inner, !a.loading),
+                Zone::AuthRecover,
+            );
         }
         let card = self.boxed("Ostrich", body, w);
         let card_lines = card.lines.len() as u16;
         self.screen(
             buf,
             card,
-            "Tab log in / create account  ↑↓ field  Enter next / submit  Ctrl+L QR code  Ctrl+R remember me  Esc quit",
+            "Tab log in / create account  ↑↓ field  Enter next / submit  Ctrl+L QR code  Ctrl+F recover  Ctrl+R remember me  Esc quit",
             false,
         );
         // The fields, drawn where their lines are (when nothing was squeezed

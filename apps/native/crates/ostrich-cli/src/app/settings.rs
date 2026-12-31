@@ -27,6 +27,10 @@ pub enum FormKind {
     Username,
     Password,
     Delete,
+    /// Choosing the friends who can give the OstrichID back.
+    Guardians,
+    /// Approving a friend's request: their place in the list guarded.
+    Approve(usize),
 }
 
 pub struct Form {
@@ -113,8 +117,8 @@ impl Row {
         self
     }
 
-    fn hint(mut self, hint: &str) -> Row {
-        self.hint = hint.to_owned();
+    fn hint(mut self, hint: impl Into<String>) -> Row {
+        self.hint = hint.into();
         self
     }
 
@@ -168,6 +172,7 @@ impl App {
         }
         self.select_first_row();
         self.load_sessions();
+        self.load_recovery();
     }
 
     /// Opens Settings on a part, its first row chosen.
@@ -291,6 +296,7 @@ impl App {
                 rows.push(Row::action(&id, name).value(value).hint("Enter logs this device out"));
             }
         }
+        rows.extend(self.recovery_rows());
         rows.extend([
             Row::section("Security"),
             Row::action("logoutall", "Log out of all devices").danger().hint(
@@ -432,6 +438,34 @@ impl App {
                 }
             }
             "logout" => self.log_out(),
+            "recovery-retry" => self.load_recovery(),
+            "recovery-remove" => {
+                if self.confirm_row("recovery-remove") {
+                    self.with_client(
+                        |c| async move { c.remove_recovery().await },
+                        |app, result| match result {
+                            Ok(status) => {
+                                app.recovery.status = Some(status);
+                                app.show_toast("Guardians removed", false);
+                            }
+                            Err(e) => app.fail(&e),
+                        },
+                    );
+                }
+            }
+            id if id.starts_with("recovery-cancel:") => {
+                let request = id["recovery-cancel:".len()..].to_owned();
+                self.with_client(
+                    move |c| async move { c.cancel_recovery_request(&request).await },
+                    |app, result| match result {
+                        Ok(status) => {
+                            app.recovery.status = Some(status);
+                            app.show_toast("Cancelled. Change your password if someone else knows it.", false);
+                        }
+                        Err(e) => app.fail(&e),
+                    },
+                );
+            }
             id => {
                 if let Some(session) = id.strip_prefix("session:")
                     && !rows[s.cursor].hint.is_empty()
@@ -515,7 +549,21 @@ impl App {
                 Input::new("Repeat the new password", 128).secret(),
             ],
             FormKind::Delete => vec![Input::new("Password", 128).secret(), Input::new("OstrichID", 40).secret()],
+            FormKind::Guardians => {
+                let mut names = Input::new("@friend @friend @friend", 400);
+                if let Some(setup) = self.recovery.status.as_ref().and_then(|s| s.setup.as_ref()) {
+                    let list: Vec<String> = setup.guardians.iter().map(|g| format!("@{}", g.username)).collect();
+                    names.set(&list.join(" "));
+                }
+                vec![
+                    names,
+                    Input::new("How many are needed (e.g. 3 of 5: 3)", 2),
+                    Input::new("Your OstrichID", 40).secret(),
+                ]
+            }
+            FormKind::Approve(_) => vec![Input::new("The 6-digit code they read you", 7)],
         };
+        let Some(s) = &mut self.settings else { return };
         s.form = Some(Form {
             kind,
             inputs,
@@ -636,7 +684,123 @@ impl App {
                     },
                 );
             }
+            FormKind::Guardians => {
+                let (names, needed, id) = (value(0), value(1), value(2));
+                let Some(id) = ostrich_core::crypto::normalize_ostrich_id(&id) else {
+                    f.err = "Enter your OstrichID".into();
+                    return;
+                };
+                let (guardians, threshold) = match self.guardians_from(&names, &needed) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        if let Some(f) = self.settings.as_mut().and_then(|s| s.form.as_mut()) {
+                            f.err = e;
+                        }
+                        return;
+                    }
+                };
+                self.settings.as_mut().unwrap().form.as_mut().unwrap().busy = true;
+                let total = guardians.len();
+                self.with_client(
+                    move |c| async move { c.choose_guardians(&id, &guardians, threshold).await },
+                    move |app, result| {
+                        app.form_done(result, |app, status| {
+                            app.recovery.status = Some(status);
+                            app.recovered = false;
+                            app.show_toast(format!("On: any {threshold} of your {total} guardians can help you back in"), false);
+                        })
+                    },
+                );
+            }
+            FormKind::Approve(i) => {
+                let code = value(0);
+                let Some(friend) = self.recovery.guarding.get(i).filter(|g| g.request.is_some()).cloned() else {
+                    f.err = "There is no request to approve".into();
+                    return;
+                };
+                let request = friend.request.as_ref().unwrap();
+                if !ostrich_core::recovery_api::same_code(&code, &request.public_key) {
+                    f.err =
+                        "The code does not match. Do not approve: whoever asks may not be your friend, or the request was tampered with"
+                            .into();
+                    return;
+                }
+                f.busy = true;
+                let Some(u) = &self.user else { return };
+                let (private, own_id) = (u.private_key.clone(), u.account.id.clone());
+                self.with_client(
+                    move |c| async move { c.approve_recovery(&friend, &code, &private, &own_id).await },
+                    |app, result| {
+                        app.form_done(result, |app, ()| {
+                            app.show_toast("Approved", false);
+                            app.load_recovery();
+                        })
+                    },
+                );
+            }
         }
+    }
+
+    /// The settings' "Recovery through friends".
+    fn recovery_rows(&self) -> Vec<Row> {
+        let r = &self.recovery;
+        let mut rows = vec![Row::section("Recovery through friends")];
+        let Some(status) = &r.status else {
+            if r.err.is_empty() {
+                rows.push(Row::action("recovery-loading", "Loading…"));
+            } else {
+                rows.push(Row::action("recovery-retry", "Couldn't load: retry").danger());
+            }
+            return rows;
+        };
+        let threshold = status.setup.as_ref().map_or("?".to_owned(), |s| s.threshold.to_string());
+        for request in &status.requests {
+            rows.push(
+                Row::action(
+                    &format!("recovery-cancel:{}", request.id),
+                    "Someone is recovering your account: Enter cancels it",
+                )
+                .danger()
+                .hint(format!(
+                    "Asked on {} from {}, with your password. {} of {threshold} guardians have approved; they can get in after {}. If it is not you, cancel it and change your password.",
+                    when::date_time(&request.created_at),
+                    client_name(&request.client),
+                    request.approvals,
+                    when::date_time(&request.ready_at)
+                )),
+            );
+        }
+        let mut guardians = Row::action("guardians", "Guardians")
+            .value("Off")
+            .hint("Friends who can give your OstrichID back if you lose it.")
+            .form(FormKind::Guardians);
+        if let Some(setup) = &status.setup {
+            let names: Vec<String> = setup.guardians.iter().map(|g| format!("@{}", sanitize(&g.username))).collect();
+            guardians = guardians.value(format!("{} of {}: {}", setup.threshold, names.len(), names.join(" ")));
+        }
+        rows.push(guardians);
+        if status.setup.is_some() {
+            rows.push(Row::action("recovery-remove", "Remove guardians").danger());
+        }
+        for (i, friend) in r.guarding.iter().enumerate() {
+            let mut row = Row::action(
+                &format!("guard:{}", friend.setup_id),
+                &format!("Guardian for @{}", sanitize(&friend.owner.username)),
+            )
+            .value(format!("{} of {} needed", friend.threshold, friend.total));
+            match &friend.request {
+                None => {}
+                Some(req) if req.approved => {
+                    row = row.value("you approved").hint(format!(
+                        "They can get in after {}, once enough guardians have approved.",
+                        when::date_time(&req.ready_at)
+                    ));
+                }
+                Some(_) => row = row.value("asks for help").danger().form(FormKind::Approve(i)),
+            }
+            rows.push(row);
+        }
+        rows
     }
 
     /// A form's answer: an error stays in the form, success closes it.
@@ -1016,6 +1180,8 @@ impl App {
             FormKind::Username => "Username",
             FormKind::Password => "Password",
             FormKind::Delete => "Delete account",
+            FormKind::Guardians => "Guardians",
+            FormKind::Approve(_) => "Approve the request",
         };
         let mut body = Para::default();
         if kind == FormKind::Username
@@ -1029,14 +1195,32 @@ impl App {
             return self.overlay(buf, &para, Some(Zone::SetForm));
         }
         let intro = match kind {
-            FormKind::Username => "You log in with your username, and others find you by it. It can be changed once every 28 days.",
-            FormKind::Password => "Your other devices will be logged out.",
+            FormKind::Username => {
+                "You log in with your username, and others find you by it. It can be changed once every 28 days.".to_owned()
+            }
+            FormKind::Password => "Your other devices will be logged out.".to_owned(),
             FormKind::Delete => {
                 "Deletes your account, all your chats (for the people you talk to as well) and your messages. This cannot be undone."
+                    .to_owned()
+            }
+            FormKind::Guardians => format!(
+                "Choose {} to {} people you have a chat with, who know your voice and will not all lose their phones at once; they are told they were chosen. Your OstrichID is split here into shares, each encrypted for one of them: the server and any one friend learn nothing. More needed are safer against friends who team up, fewer still work if some cannot be reached.",
+                ostrich_core::recovery_api::MIN_GUARDIANS,
+                ostrich_core::recovery_api::MAX_GUARDIANS
+            ),
+            FormKind::Approve(i) => {
+                let name = self
+                    .recovery
+                    .guarding
+                    .get(i)
+                    .map_or("your friend".to_owned(), |g| format!("@{}", sanitize(&g.owner.username)));
+                format!(
+                    "Call or meet {name} and ask them to read you the 6-digit code on their new device. Approve only if you heard it from them, by voice or face to face: someone with their password could be pretending."
+                )
             }
         };
         body.blank();
-        body.wrapped(intro, inner, |s| self.seg(s, p.text));
+        body.wrapped(&intro, inner, |s| self.seg(s, p.text));
         body.blank();
         let f = self.settings.as_ref().unwrap().form.as_ref().unwrap();
         let mut fields = Vec::new();
@@ -1061,6 +1245,8 @@ impl App {
             FormKind::Username => "Change username",
             FormKind::Password => "Change password",
             FormKind::Delete => "Delete account",
+            FormKind::Guardians => "Save the guardians",
+            FormKind::Approve(_) => "Approve",
         };
         body.blank();
         let button = if kind == FormKind::Delete {
