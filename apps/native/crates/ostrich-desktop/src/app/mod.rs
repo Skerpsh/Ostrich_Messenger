@@ -8,6 +8,7 @@ mod drafts;
 mod files;
 mod groups;
 mod letters;
+mod picker;
 mod recovery;
 mod rooms;
 mod search;
@@ -282,6 +283,7 @@ impl Controller {
         self.wire_letters(w);
         self.wire_disappear(w);
         self.wire_rooms(w);
+        self.wire_emoji(w);
     }
 
     /// Checks now and then whether the app should lock in the background.
