@@ -13,6 +13,7 @@ mod list;
 mod menu;
 mod outbox;
 mod qr;
+mod qrlogin;
 mod realtime;
 mod settings;
 mod synclook;
@@ -136,6 +137,8 @@ pub enum Zone {
     SetSubmit,
     SetForm,
     Qr,
+    AuthQr,
+    QrLoginBack,
     /// A chosen file's ✕.
     Unpick(usize),
 }

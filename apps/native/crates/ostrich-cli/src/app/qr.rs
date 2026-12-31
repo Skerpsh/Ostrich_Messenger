@@ -12,7 +12,7 @@ use super::{App, Zone};
 use crate::text::clip;
 
 /// The code as lines of half blocks; None if the text does not fit one.
-fn qr_lines(text: &str) -> Option<Vec<String>> {
+pub(super) fn qr_lines(text: &str) -> Option<Vec<String>> {
     let code = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).ok()?;
     let n = code.width();
     let quiet = 2;

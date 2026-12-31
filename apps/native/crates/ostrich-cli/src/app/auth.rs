@@ -38,6 +38,9 @@ pub struct AuthState {
     pub err: String,
     /// E.g. "session expired".
     pub notice: String,
+    /// Logging in with a QR code instead.
+    pub qr: Option<super::qrlogin::QrLogin>,
+    pub qr_round: u64,
 }
 
 impl AuthState {
@@ -55,6 +58,8 @@ impl AuthState {
             loading: false,
             err: String::new(),
             notice: String::new(),
+            qr: None,
+            qr_round: 0,
         }
     }
 
@@ -67,6 +72,7 @@ impl AuthState {
         self.err.clear();
         self.notice.clear();
         self.focus = 0;
+        self.qr = None;
     }
 
     /// The inputs of the form shown, in order.
@@ -96,12 +102,16 @@ impl AuthState {
 
 impl App {
     pub(super) fn auth_key(&mut self, key: KeyEvent) {
+        if self.auth.qr.is_some() {
+            return self.qr_login_key(key);
+        }
         let a = &mut self.auth;
         if a.loading {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            KeyCode::Char('l') if ctrl => self.start_qr_login(),
             KeyCode::Tab => a.set_mode(!a.register),
             KeyCode::Char('r') if ctrl => a.remember = !a.remember,
             KeyCode::Esc if a.register => a.set_mode(false),
@@ -121,6 +131,9 @@ impl App {
     }
 
     pub(super) fn auth_mouse(&mut self, ev: MouseEvent) {
+        if self.auth.qr.is_some() {
+            return self.qr_login_mouse(ev);
+        }
         if self.auth.loading || ev.kind != MouseEventKind::Down(MouseButton::Left) {
             return;
         }
@@ -129,6 +142,7 @@ impl App {
             Some(Zone::AuthSubmit) => self.submit_auth(),
             Some(Zone::AuthRemember) => self.auth.remember = !self.auth.remember,
             Some(Zone::AuthField(i)) => self.auth.focus = i,
+            Some(Zone::AuthQr) => self.start_qr_login(),
             _ => {}
         }
     }
@@ -248,6 +262,9 @@ impl App {
     }
 
     pub(super) fn draw_auth(&mut self, buf: &mut Buffer) {
+        if self.auth.qr.is_some() {
+            return self.draw_qr_login(buf);
+        }
         let w = self.card_width();
         let inner = w - 4;
         let p = self.pal;
@@ -307,12 +324,16 @@ impl App {
         body.push_zone(self.checkbox(a.remember, "Remember me on this computer"), Zone::AuthRemember);
         body.blank();
         body.push_zone(self.button(label, inner, !a.loading), Zone::AuthSubmit);
+        if !a.register {
+            body.blank();
+            body.push_zone(self.link("Ctrl+L", "Log in with a QR code", inner, !a.loading), Zone::AuthQr);
+        }
         let card = self.boxed("Ostrich", body, w);
         let card_lines = card.lines.len() as u16;
         self.screen(
             buf,
             card,
-            "Tab log in / create account  ↑↓ field  Enter next / submit  Ctrl+R remember me  Esc quit",
+            "Tab log in / create account  ↑↓ field  Enter next / submit  Ctrl+L QR code  Ctrl+R remember me  Esc quit",
             false,
         );
         // The fields, drawn where their lines are (when nothing was squeezed
