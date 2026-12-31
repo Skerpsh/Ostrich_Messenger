@@ -213,6 +213,8 @@ export struct MatchItem {
 
 export global Find {
     in property <[MatchItem]> matches;
+    // The message just found, marked for a moment.
+    in-out property <string> highlighted;
     callback open(string, string);
 }
 
@@ -1152,6 +1154,8 @@ component Bubble inherits HorizontalLayout {
         max-width: root.bubble-max;
         background: message.system ? transparent : message.mine ? Theme.chat-accent-soft : Theme.panel;
         border-radius: 12px;
+        border-width: Find.highlighted == message.id ? 2px : 0px;
+        border-color: Theme.chat-accent;
         accessible-role: text;
         accessible-label: (message.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
         ContextMenuArea {
@@ -1187,6 +1191,14 @@ component Bubble inherits HorizontalLayout {
                 if Talk.can-pin && message.status != "sending" && message.status != "failed": MenuItem {
                     title: Talk.pinned-id == message.id ? "Unpin" : "Pin";
                     activated => { root.action(Talk.pinned-id == message.id ? "Unpin" : "Pin", message.id); }
+                }
+                if message.status == "failed": MenuItem {
+                    title: "Send again";
+                    activated => { root.action("Send again", message.id); }
+                }
+                if message.status == "failed": MenuItem {
+                    title: "Remove";
+                    activated => { root.action("Remove", message.id); }
                 }
                 if message.editable: MenuItem {
                     title: "Edit";
@@ -2374,6 +2386,10 @@ component ChatScreen inherits Rectangle {
         list.content-y = min(0px, list.visible-height - list.content-height);
     }
 
+    public function show-row(row: int) {
+        list.ensure-row-visible(row, ScrollBehavior.smooth);
+    }
+
     HorizontalLayout {
         // The chats.
         Rectangle {
@@ -3051,6 +3067,12 @@ export component AppWindow inherits Window {
     public function scroll-to-end() {
         if (root.screen == "chats") {
             chats-screen.scroll-to-end();
+        }
+    }
+
+    public function show-row(row: int) {
+        if (root.screen == "chats") {
+            chats-screen.show-row(row);
         }
     }
 

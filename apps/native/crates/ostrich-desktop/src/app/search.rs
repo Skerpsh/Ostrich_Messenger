@@ -34,9 +34,10 @@ impl Controller {
         let c = self.clone();
         w.on_search_edited(move |text| c.search(text.to_string()));
         let c = self.clone();
-        w.global::<Find>().on_open(move |chat, _message| {
+        w.global::<Find>().on_open(move |chat, message| {
             c.ui(|w| w.set_search("".into()));
             c.search(String::new());
+            c.state.lock().unwrap().focus = Some((message.to_string(), 0));
             c.open_chat(chat.to_string());
         });
     }

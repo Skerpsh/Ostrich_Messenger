@@ -10,6 +10,7 @@ mod files;
 mod groups;
 mod letters;
 mod looks;
+mod outbox;
 mod picker;
 mod recovery;
 mod rooms;
@@ -22,7 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ostrich_core::api::{self, ApiError, Chat, Client, ClientConfig, Message, NewMessage};
+use ostrich_core::api::{self, ApiError, Chat, Client, ClientConfig, Message};
 use ostrich_core::crypto::{self, PrivateKey};
 use ostrich_core::group::{self as group_crypto, GroupKey};
 use ostrich_core::groups::SignedGroup;
@@ -38,7 +39,7 @@ use zeroize::Zeroizing;
 
 use crate::secrets::{Secrets, StoredSession};
 use crate::view::{self, Me};
-use crate::{AppTray, AppWindow, ChatItem, Groups, MessageItem, Palette, Theme};
+use crate::{AppTray, AppWindow, ChatItem, Find, Groups, MessageItem, Palette, Theme};
 use slint::language::ColorScheme;
 
 const CLIENT_NAME: &str = "desktop";
@@ -50,19 +51,22 @@ struct Account {
     private_key: PrivateKey,
 }
 
-/// An own message not confirmed by the server yet.
-struct Pending {
-    message: Message,
-    failed: bool,
-}
-
 #[derive(Default)]
 struct State {
     account: Option<Arc<Account>>,
     chats: Vec<Chat>,
     open: Option<String>,
     messages: Vec<Message>,
-    pending: Vec<Pending>,
+    /// Own messages on their way (all chats), those being sent now, and a
+    /// counter to stop retrying after logging out.
+    outbox: Vec<outbox::Outgoing>,
+    in_flight: HashSet<String>,
+    outbox_round: u64,
+    /// A message found by the search, to show once its chat has loaded (and
+    /// how many older pages were fetched for it), and whether the server's
+    /// newest page of the open chat has come.
+    focus: Option<(String, u8)>,
+    page_loaded: bool,
     has_more: bool,
     peer_read_at: Option<String>,
     editing: Option<String>,
@@ -465,6 +469,7 @@ impl Controller {
         self.load_drafts(&acc.user_id);
         self.load_letters(&acc.user_id);
         self.load_looks(&acc.user_id);
+        self.load_outbox(&acc.user_id);
         // The chats as last seen, until the server answers (or without network).
         let cached = self.cached_chats();
         let shown = {
@@ -592,6 +597,7 @@ impl Controller {
         if let Some(acc) = &acc {
             self.forget_letters(&acc.user_id);
             self.forget_looks(&acc.user_id);
+            self.forget_outbox(&acc.user_id);
         }
         self.stop_realtime();
         self.stop_audio();
@@ -744,8 +750,8 @@ impl Controller {
             let mut s = self.state.lock().unwrap();
             let previous = s.open.replace(id.clone());
             s.messages.clear();
-            s.pending.clear();
             s.editing = None;
+            s.page_loaded = false;
             s.has_more = false;
             s.peer_read_at = None;
             if let Some(chat) = s.chats.iter_mut().find(|c| c.id == id) {
@@ -803,6 +809,7 @@ impl Controller {
                         s.messages = page.messages;
                         s.messages.sort_by(|a, b| a.created_at.cmp(&b.created_at));
                         s.has_more = page.has_more;
+                        s.page_loaded = true;
                         s.peer_read_at = page.peer_last_read_at;
                     }
                     c.render_messages(true);
@@ -821,7 +828,6 @@ impl Controller {
         let previous = {
             let mut s = self.state.lock().unwrap();
             s.messages.clear();
-            s.pending.clear();
             s.open.take()
         };
         if let (Some(tx), Some(p)) = (&self.state.lock().unwrap().realtime, previous) {
@@ -971,22 +977,75 @@ impl Controller {
         let c = self.clone();
         self.ui(move |w| {
             let mut to_load = Vec::new();
-            let (items, has_more) = {
-                let s = state.lock().unwrap();
+            let (items, has_more, focus) = {
+                let mut s = state.lock().unwrap();
+                let focus_id = s.focus.as_ref().map(|f| f.0.clone());
                 let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
                 let mut items: Vec<MessageItem> = s
                     .messages
                     .iter()
                     .map(|m| view::message_item(&me, chat, m, s.peer_read_at.as_deref(), None, &s.files, &mut to_load))
                     .collect();
-                items.extend(s.pending.iter().map(|p| {
-                    let status = if p.failed { "failed" } else { "sending" };
-                    view::message_item(&me, chat, &p.message, None, Some(status), &s.files, &mut to_load)
-                }));
-                (items, s.has_more)
+                // Own messages on their way, unless the server's own copy came first.
+                items.extend(
+                    s.outbox
+                        .iter()
+                        .filter(|o| o.chat_id == chat.id && !s.messages.iter().any(|m| m.id == o.id))
+                        .map(|o| {
+                            let status = if o.failed() { "failed" } else { "sending" };
+                            view::message_item(&me, chat, &o.as_message(), None, Some(status), &s.files, &mut to_load)
+                        }),
+                );
+                let row = focus_id.as_ref().and_then(|id| items.iter().position(|m| m.id == id.as_str()));
+                let has_more = s.has_more;
+                // Found: shown; not loaded yet: older pages, up to a point.
+                let focus = match (focus_id, row) {
+                    (None, _) => Focus::None,
+                    (Some(id), Some(row)) => {
+                        if s.page_loaded {
+                            s.focus = None;
+                        }
+                        Focus::Show(id, row)
+                    }
+                    (Some(_), None) if !s.page_loaded => Focus::Wait,
+                    (Some(_), None) => match s.focus.as_mut() {
+                        Some((_, pages)) if has_more && *pages < MAX_FOCUS_PAGES => {
+                            *pages += 1;
+                            Focus::Older
+                        }
+                        _ => {
+                            s.focus = None;
+                            Focus::None
+                        }
+                    },
+                };
+                (items, has_more, focus)
             };
             w.set_messages(ModelRc::new(VecModel::from(items)));
             w.set_has_more(has_more);
+            let scroll = scroll && matches!(focus, Focus::None);
+            match focus {
+                Focus::Show(id, row) => {
+                    // Once the list has laid out its rows.
+                    let weak = w.as_weak();
+                    slint::Timer::single_shot(Duration::from_millis(30), move || {
+                        if let Some(w) = weak.upgrade() {
+                            w.invoke_show_row(row as i32);
+                            w.global::<Find>().set_highlighted(id.clone().into());
+                            let weak = w.as_weak();
+                            slint::Timer::single_shot(Duration::from_millis(1600), move || {
+                                if let Some(w) = weak.upgrade()
+                                    && w.global::<Find>().get_highlighted() == id.as_str()
+                                {
+                                    w.global::<Find>().set_highlighted("".into());
+                                }
+                            });
+                        }
+                    });
+                }
+                Focus::Older => c.load_older(),
+                Focus::None | Focus::Wait => {}
+            }
             if scroll {
                 w.invoke_scroll_to_end();
                 // Again once the list has laid out its new rows.
@@ -1172,10 +1231,10 @@ impl Controller {
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default();
-        let open = {
-            let mut s = self.state.lock().unwrap();
+        let quoted = {
+            let s = self.state.lock().unwrap();
             // Shown at once in its chat, with the quote, until the server has it.
-            let quoted = reply_to
+            reply_to
                 .as_ref()
                 .and_then(|r| s.messages.iter().find(|m| &m.id == r))
                 .map(|m| api::ReplyPreview {
@@ -1183,62 +1242,21 @@ impl Controller {
                     sender_id: m.sender_id.clone(),
                     sender_username: m.sender_username.clone(),
                     content: m.content.clone(),
-                });
-            let message = Message {
-                id: id.clone(),
-                chat_id: chat.id.clone(),
-                sender_id: chat.own_id(&acc.user_id).to_owned(),
-                content: content.clone(),
-                created_at: now,
-                reply_to: quoted,
-                ..Default::default()
-            };
-            let open = s.open.as_deref() == Some(chat.id.as_str());
-            if open {
-                s.pending.push(Pending { message, failed: false });
-            }
-            open
+                })
         };
-        if open {
-            self.render_messages(true);
-        }
-
-        let c = self.clone();
-        self.rt.spawn(async move {
-            let new = |content: String| NewMessage {
-                id: id.clone(),
-                content,
-                attachments: attachments.clone(),
-                reply_to: reply_to.clone(),
-                mentions: mentions.clone(),
-                deliver_at: deliver_at.clone(),
-            };
-            let mut result = acc.client.send_message(&chat.id, &new(content)).await;
-            if group && is_group_key_error(&result) {
-                result = match c.encrypt_again(&acc, &chat.id, &id, &plain).await {
-                    Ok(again) => {
-                        if let Some(p) = c.state.lock().unwrap().pending.iter_mut().find(|p| p.message.id == id) {
-                            p.message.content = again.clone();
-                        }
-                        acc.client.send_message(&chat.id, &new(again)).await
-                    }
-                    Err(e) => Err(ApiError::Invalid(e)),
-                };
-            }
-            match result {
-                Ok(sent) => {
-                    c.state.lock().unwrap().pending.retain(|p| p.message.id != id);
-                    c.upsert(sent);
-                }
-                Err(e) => {
-                    if let Some(p) = c.state.lock().unwrap().pending.iter_mut().find(|p| p.message.id == id) {
-                        p.failed = true;
-                    }
-                    let t = error_text(&e);
-                    c.ui(move |w| w.set_status(t.into()));
-                    c.render_messages(false);
-                }
-            }
+        self.enqueue(outbox::Outgoing {
+            id,
+            chat_id: chat.id.clone(),
+            sender_id: chat.own_id(&acc.user_id).to_owned(),
+            content,
+            reply_to: quoted,
+            attachments,
+            mentions,
+            deliver_at,
+            created_at: now,
+            state: "sending".into(),
+            error: None,
+            plain: Some(plain),
         });
     }
 
@@ -1261,7 +1279,6 @@ impl Controller {
             }
             let open = s.open.as_deref() == Some(message.chat_id.as_str());
             if open {
-                s.pending.retain(|p| p.message.id != message.id);
                 match s.messages.iter_mut().find(|m| m.id == message.id) {
                     Some(m) => *m = message,
                     None => s.messages.push(message),
@@ -1290,6 +1307,8 @@ impl Controller {
                 drop(text);
                 self.show_look();
             }
+            "Send again" => self.retry_outgoing(&id),
+            "Remove" => self.discard_outgoing(&id),
             "Edit" => {
                 // The text as written, without the lines the bubble adds.
                 let text = {
@@ -1413,6 +1432,8 @@ impl Controller {
                     c.open_chat(open);
                 }
                 c.reload_chats().await;
+                // Back online: what waited goes.
+                c.flush_outbox();
                 loop {
                     tokio::select! {
                         event = conn.next_event() => match event {
@@ -1564,6 +1585,20 @@ impl Controller {
 }
 
 /// The server refused a group message because of its key.
+/// What the open chat does about a message found by the search.
+enum Focus {
+    None,
+    /// Shows it: its row.
+    Show(String, usize),
+    /// Its chat's newest messages have not come yet.
+    Wait,
+    /// Fetches older messages, it may be there.
+    Older,
+}
+
+/// How many pages of older messages are fetched to find a message.
+const MAX_FOCUS_PAGES: u8 = 20;
+
 fn is_group_key_error<T>(result: &Result<T, ApiError>) -> bool {
     matches!(result, Err(ApiError::Server { code, .. }) if code == "group_key_changed" || code == "group_key_rotation_needed")
 }
