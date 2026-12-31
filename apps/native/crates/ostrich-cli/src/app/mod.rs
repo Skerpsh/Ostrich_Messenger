@@ -18,6 +18,8 @@ mod outbox;
 mod qr;
 mod qrlogin;
 mod realtime;
+mod recoverlogin;
+mod recovery;
 mod serverview;
 mod settings;
 mod synclook;
@@ -141,6 +143,11 @@ pub enum Zone {
     SetSubmit,
     SetForm,
     Qr,
+    AuthRecover,
+    RecoverField(usize),
+    RecoverSubmit,
+    RecoverForget,
+    RecoverBack,
     ServerView,
     ServerViewClose,
     AuthQr,
@@ -187,6 +194,9 @@ pub struct App {
     /// once the new account's OstrichID is confirmed.
     remembered: bool,
     remember_later: bool,
+    /// The account was just recovered here: its guardians are to be chosen again.
+    pub recovered: bool,
+    pub recovery: recovery::Recovery,
 
     pub conn: Conn,
     conn_gen: u64,
@@ -269,6 +279,8 @@ impl App {
             quit_armed: false,
             remembered: false,
             remember_later: false,
+            recovered: false,
+            recovery: Default::default(),
             conn: Conn::Offline,
             conn_gen: 0,
             alive_at: None,
@@ -499,6 +511,8 @@ impl App {
         self.alive_at = None;
         self.disappear_shown = false;
         self.still_here();
+        self.recovery = Default::default();
+        self.load_recovery();
     }
 
     fn reset_groups(&mut self) {
@@ -555,7 +569,8 @@ impl App {
                     if app.cache.is_none() {
                         app.cache = Some(CacheFile::default());
                     }
-                    if !in_keyring {
+                    // Not over something said just before.
+                    if !in_keyring && app.toast.is_none() {
                         app.show_toast("Remembered in your config directory (no system keyring found)", false);
                     }
                 }
@@ -787,6 +802,8 @@ impl App {
             p.input.insert(text);
         } else if let Some(m) = &mut self.menu {
             m.filter.insert(text);
+        } else if self.stage == Stage::Auth && self.auth.recover.is_some() {
+            self.recover_login_paste(text);
         } else if self.stage == Stage::Auth {
             self.auth.paste(text);
         } else if self.focus == Pane::Settings && self.settings_paste(text) {

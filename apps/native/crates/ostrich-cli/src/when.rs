@@ -68,6 +68,11 @@ pub fn date(rfc3339: &str) -> String {
         .unwrap_or_default()
 }
 
+/// "25.10.2026 13:02".
+pub fn date_time(rfc3339: &str) -> String {
+    format!("{} {}", date(rfc3339), clock(rfc3339))
+}
+
 /// Whether the time is still to come.
 pub fn is_future(rfc3339: &str) -> bool {
     parse_local(rfc3339).is_some_and(|t| t > now_local())
