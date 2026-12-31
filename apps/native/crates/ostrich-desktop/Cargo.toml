@@ -14,7 +14,7 @@ path = "src/main.rs"
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }
 ostrich-core = { path = "../ostrich-core" }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
 keyring = { version = "3", features = ["windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 directories = "6"

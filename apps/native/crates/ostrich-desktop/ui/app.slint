@@ -123,6 +123,8 @@ export struct PickedItem {
 
 // Files of messages: the ones chosen to send, and the photo viewer.
 export global Files {
+    // Files are dragged over the window.
+    in property <bool> dropping;
     in property <[PickedItem]> picked;
     in property <bool> uploading;
     in property <string> progress;
@@ -6987,6 +6989,39 @@ component ChatScreen inherits Rectangle {
             if root.selected-chat == "" && (!root.chats-loaded || root.chats.length > 0 || root.search != ""): NoChatOpen {
                 username: root.username;
             }
+            // Files dragged over the window (app/chats/[chatId].tsx).
+            if root.selected-chat != "" && Files.dropping: Rectangle {
+                z: 10;
+                Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+                    background: Theme.bg;
+                    border-radius: 18px;
+                    border-width: 2px;
+                    border-color: Theme.accent;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon {
+                                text: Ic.cloud-upload-outline;
+                                size: 44px;
+                                color: Theme.accent;
+                            }
+                        }
+                        Text {
+                            text: "Drop files to send them";
+                            color: Theme.text;
+                            font-size: 17px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
             VerticalLayout {
                 visible: root.selected-chat != "";
                 // The chat's bar (AppHeader in app/chats/[chatId].tsx).
@@ -7200,6 +7235,33 @@ component ChatScreen inherits Rectangle {
                             bubble-max: min(560px, list.visible-width - 2 * self.inset - 48px);
                             action(item, id) => { root.message-action(item, id); }
                         }
+                    }
+                    // Back to the newest message, once scrolled away from it.
+                    scroll-down := Rectangle {
+                        property <bool> away: list.content-height - list.visible-height + list.content-y > 300px;
+                        x: parent.width - self.width - 16px;
+                        y: parent.height - self.height - 12px;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: down-touch.has-hover ? Theme.hover : Theme.panel;
+                        animate background { duration: 120ms; }
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        drop-shadow-blur: 8px;
+                        drop-shadow-offset-y: 2px;
+                        drop-shadow-color: Theme.shadow;
+                        opacity: self.away ? 1 : 0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: 160ms; }
+                        accessible-role: button;
+                        accessible-label: "Scroll to the newest message";
+                        accessible-action-default => { list.ensure-row-visible(root.messages.length - 1, ScrollBehavior.smooth); }
+                        down-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { list.ensure-row-visible(root.messages.length - 1, ScrollBehavior.smooth); }
+                        }
+                        Icon { text: Ic.chevron-down; size: 20px; color: Theme.text; }
                     }
                 }
                 // The composer (app/chats/[chatId].tsx): emoji, attach, the

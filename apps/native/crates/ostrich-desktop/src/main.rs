@@ -79,6 +79,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     let controller = app::Controller::new(&window, tray.as_ref(), runtime.handle().clone());
+    drop_files(&window, controller.clone());
     let updater = update::Updater::new(&window, tray.as_ref(), runtime.handle().clone(), &app::data_dir());
     controller.start();
     if let Some(listener) = listener {
@@ -101,4 +102,28 @@ fn main() -> Result<(), slint::PlatformError> {
     updater.finish();
     tor::restart();
     result
+}
+
+/// Files dragged over the window from a file manager: the open chat shows
+/// where to drop them, and dropped ones go with its next message.
+fn drop_files(window: &AppWindow, controller: app::Controller) {
+    use slint::winit_030::{WinitWindowAccessor, winit::event::WindowEvent};
+    let weak = window.as_weak();
+    window.window().on_winit_window_event(move |_, event| {
+        let dropping = |on: bool| {
+            if let Some(w) = weak.upgrade() {
+                w.global::<Files>().set_dropping(on);
+            }
+        };
+        match event {
+            WindowEvent::HoveredFile(_) => dropping(true),
+            WindowEvent::HoveredFileCancelled => dropping(false),
+            WindowEvent::DroppedFile(path) => {
+                dropping(false);
+                controller.drop_files(vec![path.clone()]);
+            }
+            _ => return slint::winit_030::EventResult::Propagate,
+        }
+        slint::winit_030::EventResult::PreventDefault
+    });
 }

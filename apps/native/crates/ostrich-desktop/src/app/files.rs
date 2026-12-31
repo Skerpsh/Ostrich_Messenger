@@ -163,26 +163,40 @@ impl Controller {
                 return;
             };
             let paths: Vec<_> = handles.iter().map(|h| h.path().to_path_buf()).collect();
-            let read = tokio::task::spawn_blocking(move || read_files(paths)).await;
-            let Ok((picked, mut problem)) = read else { return };
-            {
-                let mut s = c.state.lock().unwrap();
-                if s.uploading {
-                    return;
-                }
-                for p in picked {
-                    if s.picked.len() >= MAX_FILES {
-                        problem = Some(format!("Up to {MAX_FILES} files go with one message"));
-                        break;
-                    }
-                    s.picked.push(p);
-                }
-            }
-            c.render_picked();
-            if let Some(p) = problem {
-                c.ui(move |w| w.set_status(p.into()));
-            }
+            c.add_files(paths).await;
         });
+    }
+
+    /// Files dropped on the window: they go with the next message of the
+    /// open chat, as picked ones do.
+    pub(crate) fn drop_files(&self, paths: Vec<std::path::PathBuf>) {
+        if self.state.lock().unwrap().open.is_none() {
+            return;
+        }
+        let c = self.clone();
+        self.rt.spawn(async move { c.add_files(paths).await });
+    }
+
+    async fn add_files(&self, paths: Vec<std::path::PathBuf>) {
+        let read = tokio::task::spawn_blocking(move || read_files(paths)).await;
+        let Ok((picked, mut problem)) = read else { return };
+        {
+            let mut s = self.state.lock().unwrap();
+            if s.uploading {
+                return;
+            }
+            for p in picked {
+                if s.picked.len() >= MAX_FILES {
+                    problem = Some(format!("Up to {MAX_FILES} files go with one message"));
+                    break;
+                }
+                s.picked.push(p);
+            }
+        }
+        self.render_picked();
+        if let Some(p) = problem {
+            self.ui(move |w| w.set_status(p.into()));
+        }
     }
 
     /// Encrypts and uploads the chosen files, then sends them with the text.
