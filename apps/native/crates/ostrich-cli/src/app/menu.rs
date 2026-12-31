@@ -205,6 +205,12 @@ impl App {
             let id = reply.id.clone();
             items.push(Item::new("Show quoted message", move |app| app.show_message(&id)));
         }
+        {
+            let (chat, msg) = (chat.clone(), msg.clone());
+            items.push(Item::new("What the server sees", move |app| {
+                app.open_server_view(&chat, Some(&msg))
+            }));
+        }
         if shown.editable && shown.forwarded.is_empty() && shown.files_line.is_empty() {
             let (chat, msg) = (chat.clone(), msg.clone());
             items.push(Item::new("Edit", move |app| app.start_edit(&chat, &msg)).key("e"));
@@ -274,6 +280,8 @@ impl App {
                 let chat = chat.clone();
                 items.push(Item::new("Safety code", move |app| app.open_safety(&chat)).key("Ctrl+K"));
             }
+            let c = chat.clone();
+            items.push(Item::new("What the server sees", move |app| app.open_server_view(&c, None)));
         }
         if chat.kind == "room" {
             return items;

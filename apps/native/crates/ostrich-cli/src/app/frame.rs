@@ -400,6 +400,9 @@ impl App {
             }
             .into();
         }
+        if self.server_view.is_some() {
+            return "↑↓ scroll  Esc close".into();
+        }
         if self.menu.is_some() {
             return "Type to filter  ↑↓ choose  Enter do it  Esc close".into();
         }
@@ -508,6 +511,9 @@ impl App {
             self.draw_menu(buf);
         } else if self.safety.is_some() {
             self.draw_safety(buf);
+        }
+        if self.server_view.is_some() {
+            self.draw_server_view(buf);
         }
         if self.qr.is_some() {
             self.draw_qr(buf);
