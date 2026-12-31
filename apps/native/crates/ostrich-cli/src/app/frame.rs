@@ -324,6 +324,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Alt+Enter", "new line"),
             ("Ctrl+F", "search in the chat"),
             ("Ctrl+K", "safety code, or the group's info"),
+            ("Ctrl+A", "add a file (Ctrl+X takes the last one off)"),
             ("Ctrl+O", "the chat's menu"),
             ("↑", "in an empty field: choose a message"),
         ],
@@ -416,6 +417,9 @@ impl App {
             }
             if c.searching {
                 return "Enter older match  ↓ newer  Esc close".into();
+            }
+            if c.attaching {
+                return "Enter add the file  Esc cancel".into();
             }
             if c.editing.is_some() {
                 return "Enter save  Esc cancel".into();

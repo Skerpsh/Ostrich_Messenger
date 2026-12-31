@@ -6,6 +6,7 @@
 
 mod auth;
 mod chat;
+mod files;
 mod frame;
 mod groups;
 mod list;
@@ -135,6 +136,8 @@ pub enum Zone {
     SetSubmit,
     SetForm,
     Qr,
+    /// A chosen file's ✕.
+    Unpick(usize),
 }
 
 /// The signed-in account.
@@ -764,7 +767,11 @@ impl App {
         } else if self.focus == Pane::Chat
             && let Some(c) = &mut self.chat
         {
-            c.composer.insert(text);
+            if c.attaching {
+                c.attach.insert(text.trim());
+            } else {
+                c.composer.insert(text);
+            }
         } else if self.list.searching {
             self.list.search.insert(text);
             self.list_search_changed();

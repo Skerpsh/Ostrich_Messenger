@@ -2,7 +2,6 @@
 //! message, showing pictures in the chat and saving files. The server only
 //! ever has ciphertext; the key and the hash travel inside the message.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use ostrich_core::api::Chat;
@@ -13,8 +12,8 @@ use super::{Account, Controller, error_text};
 use crate::view::{self, Picture};
 use crate::{AppWindow, Files, Groups, PickedItem};
 
-pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
-pub const MAX_FILES: usize = 10;
+pub use ostrich_core::files::{MAX_FILE_BYTES, MAX_FILES};
+use ostrich_core::files::{mime_of, safe_name};
 /// Decrypted pictures kept for the chat.
 const KEPT_PICTURES: usize = 40;
 /// Pictures in the chat are at most 320 points wide: twice that covers
@@ -80,16 +79,6 @@ pub(super) fn read_files(paths: Vec<std::path::PathBuf>) -> (Vec<Picked>, Option
     (picked, problem)
 }
 
-/// The type a file is sent as: pictures only as the four every client shows.
-fn mime_of(path: &Path) -> String {
-    let guess = mime_guess::from_path(path).first_or_octet_stream();
-    let mime = guess.essence_str();
-    if mime.starts_with("image/") && !view::is_image(mime) {
-        return "application/octet-stream".into();
-    }
-    mime.to_owned()
-}
-
 /// A picture, turned upright and scaled to fit in a square of `side`.
 pub(super) fn decode_picture(bytes: &[u8], side: u32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
     use image::ImageDecoder;
@@ -107,22 +96,6 @@ pub(super) fn decode_picture(bytes: &[u8], side: u32) -> Result<SharedPixelBuffe
     }
     let rgba = picture.into_rgba8();
     Ok(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
-}
-
-/// A name that is safe to offer when saving: no folders, no control characters.
-fn safe_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').to_owned();
-    if cleaned.is_empty() { "file".into() } else { cleaned }
 }
 
 impl Controller {
@@ -406,22 +379,6 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_to_save() {
-        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
-        assert_eq!(safe_name("..."), "file");
-        assert_eq!(safe_name("photo 1.jpg"), "photo 1.jpg");
-        assert_eq!(safe_name("a\u{0}b:c.txt"), "a_b_c.txt");
-    }
-
-    #[test]
-    fn types_sent() {
-        assert_eq!(mime_of(Path::new("a.JPG")), "image/jpeg");
-        assert_eq!(mime_of(Path::new("a.bmp")), "application/octet-stream");
-        assert_eq!(mime_of(Path::new("a.pdf")), "application/pdf");
-        assert_eq!(mime_of(Path::new("noext")), "application/octet-stream");
-    }
 
     #[test]
     fn pictures_fit() {

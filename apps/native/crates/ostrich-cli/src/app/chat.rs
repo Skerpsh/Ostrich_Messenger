@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ostrich_core::api::{ApiError, Chat, Message, REACTIONS, Reaction, ReplyPreview};
 use ostrich_core::groups::GroupMember;
-use ostrich_core::payload::{self, Payload};
+use ostrich_core::payload::{self, Attachment, Payload};
 use ostrich_core::{crypto, markup, show};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -55,8 +55,13 @@ pub struct ChatState {
     match_index: usize,
     /// Marked for a moment after jumping to it.
     pub highlight: Option<(String, Instant)>,
-    err: String,
+    pub(super) err: String,
     last_typing: Option<Instant>,
+    /// Files to go with the next message; the path being typed for one.
+    pub(super) picked: Vec<super::files::Picked>,
+    pub(super) attaching: bool,
+    pub(super) attach: Input,
+    pub(super) uploading: bool,
     /// The group's members (mentions).
     pub(super) members: Vec<GroupMember>,
     /// Drawn messages, by everything that changes them.
@@ -85,6 +90,10 @@ impl ChatState {
             highlight: None,
             err: String::new(),
             last_typing: None,
+            picked: Vec::new(),
+            attaching: false,
+            attach: Input::new("Path of a file (or drop it here), Enter to add", 4096),
+            uploading: false,
             members: Vec::new(),
             drawn: HashMap::new(),
         }
@@ -347,6 +356,9 @@ impl App {
         if c.selected.is_some() {
             return self.selecting_key(key, &chat);
         }
+        if c.attaching {
+            return self.attach_key(key);
+        }
         let page = self.chat_area_height().saturating_sub(2).max(1);
         let c = self.chat.as_mut().unwrap();
         match key.code {
@@ -394,6 +406,8 @@ impl App {
             KeyCode::Char('k' | 'g') if ctrl && chat.kind == "group" => self.open_group_info(&chat),
             KeyCode::Char('k' | 'g') if ctrl => self.open_safety(&chat),
             KeyCode::Char('o') if ctrl => self.open_chat_menu(&chat, true),
+            KeyCode::Char('a') if ctrl && !chat.blocked => self.start_attaching(),
+            KeyCode::Char('x') if ctrl => self.unpick(None),
             _ => {
                 let before = c.composer.value();
                 c.composer.key(&key);
@@ -580,7 +594,8 @@ impl App {
     fn send_composer(&mut self, chat: &Chat) {
         let Some(c) = &mut self.chat else { return };
         let text = c.composer.value().trim().to_owned();
-        if text.is_empty() || c.sending {
+        let with_files = !c.picked.is_empty() && c.editing.is_none();
+        if text.is_empty() && !with_files || c.sending || c.uploading {
             return;
         }
         let key_ready = !chat.keyed() || self.group_keys.get(&chat.id).is_some_and(|k| k.contains_key(&chat.key_epoch));
@@ -608,31 +623,52 @@ impl App {
         if self.chat.as_ref().unwrap().editing.is_some() {
             return self.send_edit(chat, text);
         }
-        let reply = self.chat.as_ref().unwrap().reply_to.clone().map(|m| self.reply_preview(chat, &m));
+        // Files are encrypted and uploaded first (that needs the network).
+        if with_files {
+            return self.upload_and_send(chat, text);
+        }
+        self.queue_text(chat, &text, Vec::new(), true);
+    }
+
+    /// Encrypts a new message and puts it into the outbox (shown at once,
+    /// sent in the background, again later if offline); `sent` clears the
+    /// composer.
+    pub(super) fn queue_text(&mut self, chat: &Chat, text: &str, attachments: Vec<Attachment>, sent: bool) {
+        let reply = self
+            .chat
+            .as_ref()
+            .and_then(|c| c.reply_to.clone())
+            .map(|m| self.reply_preview(chat, &m));
         let id = crypto::new_message_id();
+        let ids: Vec<String> = attachments.iter().map(|a| a.id.clone()).collect();
         let plain = payload::encode_payload(&Payload {
-            text: text.clone(),
+            text: text.to_owned(),
+            attachments,
             ..Default::default()
         });
         let content = match self.me().map(|me| show::encrypt_for(&me, chat, &id, &plain)) {
             Some(Ok(c)) => c,
             Some(Err(e)) => {
-                self.chat.as_mut().unwrap().err = e;
+                if let Some(c) = &mut self.chat {
+                    c.err = e;
+                }
                 return;
             }
             None => return,
         };
-        let mentions = self.mentions_in(chat, &text);
-        let o = self.new_outgoing(&chat.id, id, content, reply, Vec::new(), mentions);
+        let mentions = self.mentions_in(chat, text);
+        let o = self.new_outgoing(&chat.id, id, content, reply, ids, mentions);
         self.queue_outgoing(o);
-        let c = self.chat.as_mut().unwrap();
+        let Some(c) = &mut self.chat else { return };
         c.err.clear();
-        c.composer.clear();
         c.reply_to = None;
         // One's own message ends the unread part.
         c.unread_after = None;
         c.scroll = 0;
-        self.drafts.remove(&chat.id);
+        if sent {
+            c.composer.clear();
+            self.drafts.remove(&chat.id);
+        }
     }
 
     /// The quote of a reply, as the server sends it.
@@ -1012,6 +1048,7 @@ impl App {
                     self.show_message(&id);
                 }
             }
+            Zone::Unpick(i) => self.unpick(Some(i)),
             Zone::ChatUnblock => {
                 if chat.blocked_by_me {
                     self.set_blocked(&chat.user_id, &chat.username, false);
@@ -1063,6 +1100,12 @@ impl App {
         }
         h += self.banners(&chat, w).len();
         if chat.blocked {
+            return h + 2;
+        }
+        if !c.picked.is_empty() {
+            h += 1;
+        }
+        if c.attaching {
             return h + 2;
         }
         h + 1 + c.composer.height(w.saturating_sub(4)).clamp(1, COMPOSER_LINES)
@@ -1630,6 +1673,28 @@ impl App {
                 Zone::ChatUnblock,
             );
             self.place(buf, &para, area.x, y, area.width, 1);
+            return;
+        }
+        if let Some(para) = self.picked_line(w) {
+            put!(&para, 1);
+        }
+        let c = self.chat.as_ref().unwrap();
+        if c.attaching {
+            let line = self.attach_prompt_line();
+            let mut para = Para::default();
+            para.push(line);
+            put!(&para, 1);
+            let field = Rect::new(area.x + 4, y - 1, area.width.saturating_sub(5), 1);
+            let c = self.chat.as_ref().unwrap();
+            let focused = self.focus == Pane::Chat && self.menu.is_none();
+            c.attach.draw(
+                buf,
+                field,
+                style(p.text, p.bg),
+                style(p.muted, p.bg),
+                style(p.accent, p.bg),
+                focused,
+            );
             return;
         }
         let c = self.chat.as_ref().unwrap();
