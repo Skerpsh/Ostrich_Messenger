@@ -296,6 +296,12 @@ impl Controller {
         let c = self.clone();
         w.on_cancel_edit(move || c.cancel_edit());
         let c = self.clone();
+        w.on_edit_last(move || c.edit_last());
+        let c = self.clone();
+        w.on_step_chat(move |step| c.step_chat(step));
+        let c = self.clone();
+        w.on_close_chat(move || c.close_chat());
+        let c = self.clone();
         w.on_typed(move || c.typed());
         let c = self.clone();
         w.on_toggle_theme(move || c.toggle_theme());
@@ -948,7 +954,55 @@ impl Controller {
         });
     }
 
-    /// No chat open (the group was left).
+    /// Up in an empty message: edits the last own message, as the web app
+    /// does, when it is plain text (not forwarded, sealed or a voice message).
+    fn edit_last(&self) {
+        let id = {
+            let s = self.state.lock().unwrap();
+            if s.replying.is_some() {
+                return;
+            }
+            let (Some(me), Some(acc), Some(chat)) = (s.me(), s.account.as_ref(), s.open_chat()) else {
+                return;
+            };
+            let own = chat.own_id(&acc.user_id);
+            let last = s
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.sender_id == own && m.kind != "system" && !s.outbox.iter().any(|o| o.id == m.id));
+            last.filter(|m| {
+                view::payload_of(&me, chat, m).is_some_and(|p| {
+                    !p.text.trim().is_empty()
+                        && p.forwarded_from.is_empty()
+                        && p.sealed.is_none()
+                        && p.call.is_none()
+                        && !p.attachments.iter().any(view::is_voice)
+                })
+            })
+            .map(|m| m.id.clone())
+        };
+        if let Some(id) = id {
+            self.message_action("Edit".into(), id);
+        }
+    }
+
+    /// Alt Up / Alt Down: the chat above or below the open one in the list.
+    fn step_chat(&self, step: i32) {
+        let Some(w) = self.window.upgrade() else { return };
+        let ids: Vec<String> = w.get_chats().iter().map(|c| c.id.to_string()).collect();
+        let at = ids.iter().position(|id| id.as_str() == w.get_selected_chat().as_str());
+        let next = match at {
+            Some(i) => i.checked_add_signed(step as isize).filter(|n| *n < ids.len()),
+            None if step > 0 => Some(0),
+            None => ids.len().checked_sub(1),
+        };
+        if let Some(id) = next.map(|n| ids[n].clone()) {
+            self.open_chat(id);
+        }
+    }
+
+    /// No chat open (the group was left, or Esc).
     fn close_chat(&self) {
         let previous = {
             let mut s = self.state.lock().unwrap();
