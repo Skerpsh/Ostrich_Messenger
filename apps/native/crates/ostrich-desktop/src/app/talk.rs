@@ -151,17 +151,22 @@ impl Controller {
             let me = me.in_chat(chat);
             let Some(m) = s.messages.iter().find(|m| m.id == id) else { return };
             let who = if m.sender_id == me.id {
-                "yourself".to_owned()
+                "yourself"
             } else if m.sender_username.is_empty() {
-                format!("@{}", chat.username)
+                &chat.username
             } else {
-                format!("@{}", m.sender_username)
+                &m.sender_username
             };
-            let shown = format!("{who}: {}", view::quote_text(&me, chat, &m.id, &m.sender_id, &m.content));
+            let title = format!("Reply to {who}");
+            let shown = view::quote_text(&me, chat, &m.id, &m.sender_id, &m.content);
             s.replying = Some(id.to_owned());
-            shown
+            (title, shown)
         };
-        self.ui(move |w| w.global::<Talk>().set_replying(shown.into()));
+        self.ui(move |w| {
+            let talk = w.global::<Talk>();
+            talk.set_replying_title(shown.0.into());
+            talk.set_replying(shown.1.into());
+        });
     }
 
     pub(super) fn cancel_reply(&self) {

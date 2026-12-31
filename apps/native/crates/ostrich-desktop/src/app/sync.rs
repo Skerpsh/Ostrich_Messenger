@@ -14,7 +14,7 @@ use slint::ComponentHandle as _;
 
 use super::looks::{ACCENT_KEY, WALLPAPER_KEY};
 use super::prefs::PERSONALIZATION_KEY;
-use super::{Controller, THEME_KEY, set_dark};
+use super::{Controller, THEME_KEY, show_theme};
 use crate::{AppWindow, Prefs};
 
 const SAVE_AFTER: Duration = Duration::from_millis(1200);
@@ -34,7 +34,8 @@ pub(super) struct SyncState {
 /// are left out, and `None` if it is not settings at all.
 #[derive(Debug, PartialEq)]
 pub(super) struct Synced {
-    dark: bool,
+    /// "system", "light" or "dark".
+    theme: String,
     accent: String,
     /// The apps' personalization object, without "sync".
     preferences: Map<String, Value>,
@@ -66,8 +67,11 @@ impl Synced {
             })
             .unwrap_or_default();
         Some(Synced {
-            // This app has no "system" theme: it is dark unless light.
-            dark: look["theme"].as_str() != Some("light"),
+            theme: look["theme"]
+                .as_str()
+                .filter(|t| matches!(*t, "light" | "dark"))
+                .unwrap_or("system")
+                .to_owned(),
             accent: accent.to_owned(),
             preferences,
             wallpaper,
@@ -194,11 +198,7 @@ impl Controller {
 
     /// This device's look, as the apps sync it.
     fn synced_json(&self) -> Value {
-        let theme = if self.store.read_string(THEME_KEY).as_deref() == Some("light") {
-            "light"
-        } else {
-            "dark"
-        };
+        let theme = self.theme_mode();
         let mut preferences = self.personalization();
         if !preferences.is_object() {
             preferences = json!({});
@@ -219,7 +219,7 @@ impl Controller {
     /// Takes another device's look; this device's "sync" stays on, and its
     /// photo wallpaper stays if the other one is a photo this one lacks.
     fn apply_synced(&self, synced: Synced) {
-        let _ = self.store.write(THEME_KEY, if synced.dark { b"dark" } else { b"light" });
+        let _ = self.store.write(THEME_KEY, synced.theme.as_bytes());
         let _ = self.store.write(ACCENT_KEY, synced.accent.as_bytes());
         if let Some(w) = synced.wallpaper.filter(|w| w.pattern != "photo" || self.has_device_photo()) {
             let _ = self.store.write(WALLPAPER_KEY, &serde_json::to_vec(&w).unwrap_or_default());
@@ -230,10 +230,10 @@ impl Controller {
         self.state.lock().unwrap().look.set_mine(synced.chats.into_iter().collect());
         self.save_looks();
         self.load_device_look();
-        let dark = synced.dark;
+        let theme = synced.theme;
         let c = self.clone();
         self.ui(move |w| {
-            set_dark(w, dark);
+            show_theme(w, &theme);
             c.apply_prefs(w);
             c.apply_look_now(w);
         });
@@ -252,7 +252,7 @@ mod tests {
             "chats":{"a":{"accent":"pink"},"b":{"accent":"no such"},"c":{}}}"##,
         )
         .unwrap();
-        assert!(synced.dark);
+        assert_eq!(synced.theme, "system");
         assert_eq!(synced.accent, "#3ed6c5");
         assert_eq!(synced.preferences.get("textSize"), Some(&json!("l")));
         assert!(!synced.preferences.contains_key("sync"));

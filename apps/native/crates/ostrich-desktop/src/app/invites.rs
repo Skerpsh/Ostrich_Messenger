@@ -118,6 +118,8 @@ impl Controller {
                 role: "".into(),
                 me: false,
                 online: false,
+                avatar_id: r.user.avatar_id.into(),
+                ..Default::default()
             })
             .collect();
         self.ui(move |w| {

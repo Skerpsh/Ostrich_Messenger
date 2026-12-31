@@ -163,7 +163,7 @@ fn photo_image(bytes: &Bytes) -> Image {
 }
 
 /// A chosen picture, upright, scaled to fit and as JPEG.
-fn prepare_photo(path: std::path::PathBuf) -> Result<Vec<u8>, String> {
+pub(super) fn prepare_photo(path: std::path::PathBuf) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let buffer = decode_picture(&bytes, PHOTO_SIDE)?;
     let rgb = image::RgbaImage::from_raw(buffer.width(), buffer.height(), buffer.as_bytes().to_vec())

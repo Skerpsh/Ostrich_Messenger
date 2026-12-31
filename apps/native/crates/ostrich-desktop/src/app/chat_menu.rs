@@ -21,7 +21,7 @@ impl Controller {
         });
     }
 
-    fn chat_action(&self, action: String, chat_id: String, confirmed: bool) {
+    pub(super) fn chat_action(&self, action: String, chat_id: String, confirmed: bool) {
         let Some(acc) = self.client() else { return };
         let Some(chat) = self.state.lock().unwrap().chats.iter().find(|c| c.id == chat_id).cloned() else {
             return;
@@ -33,6 +33,7 @@ impl Controller {
                 format!("Clear the history for you? @{} keeps the messages.", chat.username),
                 "Clear",
             )),
+            "Delete" if chat.kind == "group" => Some(("Delete the group for all its members?".to_owned(), "Delete")),
             "Delete" => Some(("Delete the chat for both of you?".to_owned(), "Delete")),
             _ => None,
         };

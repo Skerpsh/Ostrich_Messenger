@@ -9,6 +9,8 @@ export { Palette }
 
 // The app's colours (apps/mobile-web/src/ui/colors.ts), dark and light.
 export global Theme {
+    // The theme picked: "system" (follows the system), "light" or "dark".
+    in-out property <string> mode: "system";
     in-out property <bool> dark: true;
     // The system's emoji family, for text that is only emoji.
     in-out property <string> emoji-font;
@@ -276,6 +278,8 @@ export struct ChatChoice {
     // The avatar's letter, and its icon for a group or a room.
     initial: string,
     icon: string,
+    // A person's picture ("" for none).
+    avatar-id: string,
 }
 
 // Replying and forwarding.
@@ -284,6 +288,8 @@ export global Talk {
     in property <bool> room;
     // The message being answered, as the composer shows it.
     in property <string> replying;
+    // "Reply to yourself", "Reply to anna".
+    in property <string> replying-title;
     // The message being edited, in a line.
     in property <string> editing-text;
     // Chats to forward to.
@@ -339,9 +345,13 @@ export global TorMode {
 }
 
 export global Prefs {
+    // Picks the theme: "system", "light" or "dark".
+    callback set-theme(string);
     in property <string> version;
     // The settings page shown: "" (the list), "personalization", "lock"...
     in-out property <string> page;
+    // The page settings open at (a banner's), then "" again.
+    in-out property <string> start-page;
     // Opened with the duress PIN: a plain app lock shows, nothing else of it.
     in property <bool> duress;
     in property <bool> lock-on;
@@ -432,22 +442,47 @@ export struct RequestItem {
 export struct FriendItem {
     setup-id: string,
     title: string,
+    initial: string,
+    avatar-id: string,
+    // "One of 3 guardians; 2 are needed".
+    detail: string,
+    // About their request, "" without one.
     text: string,
     // They asked, and this account has not approved yet.
     asking: bool,
+    approved: bool,
 }
 
 // Recovery through friends: this account's guardians, the friends it
 // guards, and, logged out, asking the guardians.
 export global Recovery {
+    // Over the chats list: someone recovering the account (danger), a
+    // friend asking for help, or guardians to choose again; "" for none.
+    in property <string> banner;
+    in property <bool> banner-danger;
+    // Which one it is; closed for this time when it is `dismissed`.
+    in property <string> banner-key;
+    in-out property <string> dismissed;
+    // The status has come from the server.
+    in property <bool> loaded;
+    // Guardians are chosen.
+    in property <bool> on;
     in property <string> summary;
+    in property <[ChatChoice]> guardians;
+    // How many of them are needed.
+    in property <int> needed;
+    // Choosing them again.
+    in-out property <bool> editing;
+    // A friend asks for help: their section comes first.
+    in property <bool> friends-first;
+    in property <string> friend-notice;
     in property <[RequestItem]> requests;
     in property <[ChatChoice]> candidates;
     in property <int> picked;
     in-out property <int> threshold;
     in-out property <string> ostrich-id;
     in property <[FriendItem]> friends;
-    in property <string> notice;
+    in-out property <string> notice;
     callback toggle(string);
     callback save(string, int);
     callback remove();
@@ -560,8 +595,11 @@ export struct MemberItem {
     role: string,
     me: bool,
     online: bool,
-    // The avatar's letter.
+    // The avatar's letter, and the picture's id ("" for none).
     initial: string,
+    avatar-id: string,
+    // Their key is known: the safety code can be shown.
+    has-key: bool,
 }
 
 export struct PhraseItem {
@@ -629,6 +667,28 @@ export global Call {
 
 // Groups and keys: the open chat's banner, its safety code, the group's
 // panel and making a group.
+// The safety code shown (SafetyDialog): of the open direct chat, or of a
+// group's member.
+export global Safety {
+    // The member's id; "" for the direct chat.
+    in property <string> member;
+    in property <string> peer;
+    // The code's two lines of four groups.
+    in property <[string]> lines;
+    in property <image> qr;
+    in-out property <bool> qr-shown;
+    // The key is not the one this device knew.
+    in property <bool> changed;
+    in property <bool> scanning;
+    in property <image> camera;
+    // "", "same" or "different".
+    in property <string> scanned;
+    in property <string> notice;
+    callback scan();
+    callback stop-scan();
+    callback accept();
+}
+
 export global Groups {
     // "" (none), "group" (the group's panel), "safety" (the safety code of a
     // direct chat), "new-group".
@@ -638,8 +698,6 @@ export global Groups {
     // The other member's key is not the one this device knew: writing waits
     // until the codes are compared.
     in property <bool> key-changed;
-    in property <string> safety-code;
-    in property <string> peer;
     in property <bool> can-manage;
     // The owner can make and unmake admins.
     in property <bool> owner;
@@ -656,6 +714,16 @@ export global Groups {
     callback member-action(string, string);
     callback rename(string);
     callback leave();
+    // The group's photo (Avatars.image-of), "" for none.
+    in property <string> photo-id;
+    callback change-photo();
+    callback remove-photo();
+    // The owner deletes the group for everyone (asked first).
+    callback delete-group();
+    // A member's direct chat, opened or made.
+    callback message-member(string);
+    // A member's safety code.
+    callback member-safety(string);
     callback new-key();
     // The invite link (admins): "" when there is none.
     in property <string> invite;
@@ -2269,6 +2337,20 @@ component FileRow inherits VerticalLayout {
 // A message (features/chat/message-bubble.tsx): own ones on the accent,
 // others' on the panel; a day's label over the first of a day; group
 // events as a line in the middle.
+// The reply button next to the bubble under the mouse (message-bubble.tsx).
+component HoverReply inherits VerticalLayout {
+    callback clicked();
+    alignment: center;
+    IconButton {
+        icon: Ic.arrow-undo-outline;
+        label: "Reply";
+        size: 18px;
+        tint: Theme.muted;
+        opacity: 0.9;
+        clicked => { root.clicked(); }
+    }
+}
+
 component Bubble inherits VerticalLayout {
     in property <MessageItem> message;
     in property <length> bubble-max;
@@ -2325,343 +2407,347 @@ component Bubble inherits VerticalLayout {
             }
         }
     }
-    if !message.system: HorizontalLayout {
-        alignment: root.mine ? end : start;
-        padding-left: root.mine ? 48px : 0;
-        padding-right: root.mine ? 0 : 48px;
-        padding-top: message.day != "" ? 10px : 0;
-        spacing: 4px;
-        Rectangle {
-            max-width: root.bubble-max;
+    if !message.system: row := TouchArea {
+        HorizontalLayout {
+            alignment: root.mine ? end : start;
+            padding-left: root.mine ? 48px : 0;
+            padding-right: root.mine ? 0 : 48px;
+            padding-top: message.day != "" ? 10px : 0;
+            spacing: 4px;
+            if root.mine && row.has-hover: HoverReply { clicked => { root.action("Reply", message.id); } }
             Rectangle {
-                background: root.mine ? Theme.chat-accent : Theme.panel;
-                border-top-left-radius: !root.mine && message.joined-above ? root.small : root.big;
-                border-bottom-left-radius: !root.mine && message.joined-below ? root.small : root.big;
-                border-top-right-radius: root.mine && message.joined-above ? root.small : root.big;
-                border-bottom-right-radius: root.mine && message.joined-below ? root.small : root.big;
-                border-width: Find.highlighted == message.id ? 2px : 0px;
-                border-color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
-                accessible-role: text;
-                accessible-label: (root.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
-                ContextMenuArea {
-                    Menu {
-                        MenuItem {
-                            title: "Reply";
-                            activated => { root.action("Reply", message.id); }
-                        }
+                max-width: root.bubble-max;
+                Rectangle {
+                    background: root.mine ? Theme.chat-accent : Theme.panel;
+                    border-top-left-radius: !root.mine && message.joined-above ? root.small : root.big;
+                    border-bottom-left-radius: !root.mine && message.joined-below ? root.small : root.big;
+                    border-top-right-radius: root.mine && message.joined-above ? root.small : root.big;
+                    border-bottom-right-radius: root.mine && message.joined-below ? root.small : root.big;
+                    border-width: Find.highlighted == message.id ? 2px : 0px;
+                    border-color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                    accessible-role: text;
+                    accessible-label: (root.mine ? "You" : message.sender) + ": " + message.text + ", " + message.time;
+                    ContextMenuArea {
                         Menu {
-                            title: "React";
-                            MenuItem { title: "👍"; activated => { root.action("React:👍", message.id); } }
-                            MenuItem { title: "❤️"; activated => { root.action("React:❤️", message.id); } }
-                            MenuItem { title: "😂"; activated => { root.action("React:😂", message.id); } }
-                            MenuItem { title: "😮"; activated => { root.action("React:😮", message.id); } }
-                            MenuItem { title: "😢"; activated => { root.action("React:😢", message.id); } }
-                            MenuItem { title: "🔥"; activated => { root.action("React:🔥", message.id); } }
-                            MenuItem { title: "🙏"; activated => { root.action("React:🙏", message.id); } }
-                            MenuItem { title: "👎"; activated => { root.action("React:👎", message.id); } }
-                        }
-                        MenuItem {
-                            title: "Forward";
-                            activated => { root.action("Forward", message.id); }
-                        }
-                        MenuItem {
-                            title: "Copy";
-                            activated => { root.action("Copy", message.id); }
-                        }
-                        if message.status != "sending" && message.status != "failed": MenuItem {
-                            title: "What the server sees";
-                            activated => { root.action("Server view", message.id); }
-                        }
-                        if Talk.room && !message.mine: MenuItem {
-                            title: "Report";
-                            activated => { root.action("Report", message.id); }
-                        }
-                        if Talk.can-pin && message.status != "sending" && message.status != "failed": MenuItem {
-                            title: Talk.pinned-id == message.id ? "Unpin" : "Pin";
-                            activated => { root.action(Talk.pinned-id == message.id ? "Unpin" : "Pin", message.id); }
-                        }
-                        if message.status == "failed": MenuItem {
-                            title: "Send again";
-                            activated => { root.action("Send again", message.id); }
-                        }
-                        if message.status == "failed": MenuItem {
-                            title: "Remove";
-                            activated => { root.action("Remove", message.id); }
-                        }
-                        if message.editable: MenuItem {
-                            title: "Edit";
-                            activated => { root.action("Edit", message.id); }
-                        }
-                        if message.editable: MenuItem {
-                            title: "Delete";
-                            activated => { root.action("Delete", message.id); }
-                        }
-                    }
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        padding-top: 7px;
-                        padding-bottom: 5px;
-                        if message.sender != "" && !root.mine && !message.joined-above: Text {
-                            text: Talk.room ? message.sender : "@" + message.sender;
-                            color: Theme.chat-accent;
-                            font-size: 13px;
-                            font-weight: 700;
-                            overflow: elide;
-                        }
-                        if message.quote-sender != "": Rectangle {
-                            border-radius: 6px;
-                            background: root.mine ? #0000001f : Theme.chat-accent-soft;
-                            Rectangle {
-                                x: 0;
-                                width: 3px;
-                                background: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                            MenuItem {
+                                title: "Reply";
+                                activated => { root.action("Reply", message.id); }
                             }
-                            VerticalLayout {
-                                padding-left: 11px;
-                                padding-right: 8px;
-                                padding-top: 4px;
-                                padding-bottom: 4px;
+                            Menu {
+                                title: "React";
+                                MenuItem { title: "👍"; activated => { root.action("React:👍", message.id); } }
+                                MenuItem { title: "❤️"; activated => { root.action("React:❤️", message.id); } }
+                                MenuItem { title: "😂"; activated => { root.action("React:😂", message.id); } }
+                                MenuItem { title: "😮"; activated => { root.action("React:😮", message.id); } }
+                                MenuItem { title: "😢"; activated => { root.action("React:😢", message.id); } }
+                                MenuItem { title: "🔥"; activated => { root.action("React:🔥", message.id); } }
+                                MenuItem { title: "🙏"; activated => { root.action("React:🙏", message.id); } }
+                                MenuItem { title: "👎"; activated => { root.action("React:👎", message.id); } }
+                            }
+                            MenuItem {
+                                title: "Forward";
+                                activated => { root.action("Forward", message.id); }
+                            }
+                            MenuItem {
+                                title: "Copy";
+                                activated => { root.action("Copy", message.id); }
+                            }
+                            if message.status != "sending" && message.status != "failed": MenuItem {
+                                title: "What the server sees";
+                                activated => { root.action("Server view", message.id); }
+                            }
+                            if Talk.room && !message.mine: MenuItem {
+                                title: "Report";
+                                activated => { root.action("Report", message.id); }
+                            }
+                            if Talk.can-pin && message.status != "sending" && message.status != "failed": MenuItem {
+                                title: Talk.pinned-id == message.id ? "Unpin" : "Pin";
+                                activated => { root.action(Talk.pinned-id == message.id ? "Unpin" : "Pin", message.id); }
+                            }
+                            if message.status == "failed": MenuItem {
+                                title: "Send again";
+                                activated => { root.action("Send again", message.id); }
+                            }
+                            if message.status == "failed": MenuItem {
+                                title: "Remove";
+                                activated => { root.action("Remove", message.id); }
+                            }
+                            if message.editable: MenuItem {
+                                title: "Edit";
+                                activated => { root.action("Edit", message.id); }
+                            }
+                            if message.editable: MenuItem {
+                                title: "Delete";
+                                activated => { root.action("Delete", message.id); }
+                            }
+                        }
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 7px;
+                            padding-bottom: 5px;
+                            if message.sender != "" && !root.mine && !message.joined-above: Text {
+                                text: Talk.room ? message.sender : "@" + message.sender;
+                                color: Theme.chat-accent;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            if message.quote-sender != "": Rectangle {
+                                border-radius: 6px;
+                                background: root.mine ? #0000001f : Theme.chat-accent-soft;
+                                Rectangle {
+                                    x: 0;
+                                    width: 3px;
+                                    background: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                }
+                                VerticalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 8px;
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+                                    Text {
+                                        text: message.quote-sender;
+                                        color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: message.quote-text;
+                                        color: root.mine ? Theme.chat-on-accent : Theme.text-soft;
+                                        opacity: 0.9;
+                                        font-size: 13px * Theme.text-scale;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            if message.quote-sender != "": Rectangle { height: 5px; }
+                            if message.automatic != "": HorizontalLayout {
+                                spacing: 4px;
+                                Icon {
+                                    text: Ic.hourglass-outline;
+                                    size: 12px;
+                                    color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                }
                                 Text {
-                                    text: message.quote-sender;
+                                    text: message.automatic;
                                     color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
                                     font-size: 13px;
-                                    font-weight: 700;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: message.quote-text;
-                                    color: root.mine ? Theme.chat-on-accent : Theme.text-soft;
-                                    opacity: 0.9;
-                                    font-size: 13px * Theme.text-scale;
-                                    overflow: elide;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
                                 }
                             }
-                        }
-                        if message.quote-sender != "": Rectangle { height: 5px; }
-                        if message.automatic != "": HorizontalLayout {
-                            spacing: 4px;
-                            Icon {
-                                text: Ic.hourglass-outline;
-                                size: 12px;
-                                color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
-                            }
-                            Text {
-                                text: message.automatic;
+                            if message.forwarded != "": Text {
+                                text: message.forwarded;
                                 color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
                                 font-size: 13px;
                                 font-weight: 600;
-                                wrap: word-wrap;
-                                horizontal-stretch: 1;
                             }
-                        }
-                        if message.forwarded != "": Text {
-                            text: message.forwarded;
-                            color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-                        if message.attachments.length > 0: VerticalLayout {
-                            spacing: 4px;
-                            padding-top: 2px;
-                            padding-bottom: 4px;
-                            for file in message.attachments: FileRow {
-                                file: file;
-                                mine: root.mine;
-                                message-id: message.id;
-                                room: root.bubble-max - 24px;
-                            }
-                        }
-                        if message.entry-title != "": HorizontalLayout {
-                            spacing: 10px;
-                            padding-top: 2px;
-                            padding-bottom: 2px;
-                            padding-right: 6px;
-                            Rectangle {
-                                y: (parent.height - self.height) / 2;
-                                width: 40px;
-                                height: 40px;
-                                border-radius: 20px;
-                                background: root.mine ? #00000024 : message.entry-missed ? #ff6b6b24 : Theme.chat-accent-soft;
-                                Icon {
-                                    text: message.entry-icon;
-                                    size: 20px;
-                                    color: root.mine ? Theme.chat-on-accent : message.entry-missed ? Theme.danger : Theme.chat-accent;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 1px;
-                                Text {
-                                    text: message.entry-title;
-                                    color: !root.mine && message.entry-missed ? Theme.danger : root.fg;
-                                    font-size: 15px;
-                                    font-weight: 600;
-                                }
-                                if message.entry-detail != "": Text {
-                                    text: message.entry-detail;
-                                    color: root.mine ? Theme.chat-on-accent : Theme.muted;
-                                    font-size: 13px;
-                                }
-                                if message.entry-note != "": Text {
-                                    text: message.entry-note;
-                                    color: root.mine ? Theme.chat-on-accent : Theme.muted;
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                        if message.entry-title == "" && message.files != "": Text {
-                            text: message.files;
-                            color: root.fg;
-                            font-size: 15px;
-                            font-weight: 600;
-                        }
-                        if message.text != "" && message.entry-title == "": StyledText {
-                            text: message.rich;
-                            default-color: message.warning != "" && message.status == "" && message.text == "" ? Theme.muted : root.fg;
-                            link-color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
-                            default-font-size: 16px * Theme.text-scale;
-                            selectable: true;
-                            accessible-role: text;
-                            accessible-label: message.text;
-                            link-clicked(link) => { root.action("link", link); }
-                        }
-                        if message.look: HorizontalLayout {
-                            alignment: start;
-                            padding-top: 4px;
-                            Text {
-                                text: "Tap to change yours";
-                                color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
-                                font-size: 13px;
-                                accessible-role: button;
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.action("look", message.id); }
-                                }
-                            }
-                        }
-                        if message.heir-id != "": Rectangle {
-                            background: root.mine ? #00000024 : Theme.panel-alt;
-                            border-radius: 10px;
-                            VerticalLayout {
-                                padding: 10px;
+                            if message.attachments.length > 0: VerticalLayout {
                                 spacing: 4px;
-                                Text { text: message.heir-title; color: root.fg; font-size: 14px; font-weight: 600; wrap: word-wrap; }
-                                // Selectable, to copy.
-                                TextInput {
-                                    text: message.heir-id;
-                                    read-only: true;
-                                    color: root.fg;
-                                    font-family: "monospace";
-                                    font-size: 16px;
-                                    letter-spacing: 1px;
-                                }
-                                Text {
-                                    text: "With their username and password it opens their account and all their messages. Keep it somewhere safe.";
-                                    color: root.mine ? Theme.chat-on-accent : Theme.muted;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
+                                padding-top: 2px;
+                                padding-bottom: 4px;
+                                for file in message.attachments: FileRow {
+                                    file: file;
+                                    mine: root.mine;
+                                    message-id: message.id;
+                                    room: root.bubble-max - 24px;
                                 }
                             }
-                        }
-                        if message.reactions.length > 0: HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            padding-top: 4px;
-                            for r in message.reactions: Rectangle {
-                                height: 24px;
-                                border-radius: 12px;
-                                background: root.mine ? #00000024 : r.mine ? Theme.chat-accent-soft : Theme.panel-alt;
-                                border-width: 1px;
-                                border-color: r.mine ? (root.mine ? Theme.chat-on-accent : Theme.chat-accent) : transparent;
-                                accessible-role: button;
-                                accessible-label: r.emoji + " " + r.count + (r.mine ? ", yours" : "");
-                                accessible-action-default => { root.action("React:" + r.emoji, message.id); }
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.action("React:" + r.emoji, message.id); }
-                                }
-                                HorizontalLayout {
-                                    padding-left: 7px;
-                                    padding-right: 7px;
-                                    spacing: 3px;
-                                    Text {
-                                        text: r.emoji;
-                                        font-family: Theme.emoji-font;
-                                        font-size: 14px;
-                                        vertical-alignment: center;
-                                    }
-                                    if r.count > 1: Text {
-                                        text: r.count;
-                                        color: root.fg;
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: end;
-                            spacing: 3px;
-                            padding-top: 1px;
-                            if message.warning != "": HorizontalLayout {
-                                spacing: 2px;
-                                Icon {
+                            if message.entry-title != "": HorizontalLayout {
+                                spacing: 10px;
+                                padding-top: 2px;
+                                padding-bottom: 2px;
+                                padding-right: 6px;
+                                Rectangle {
                                     y: (parent.height - self.height) / 2;
-                                    text: Ic.lock-open-outline;
-                                    size: 11px;
-                                    color: root.meta;
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    background: root.mine ? #00000024 : message.entry-missed ? #ff6b6b24 : Theme.chat-accent-soft;
+                                    Icon {
+                                        text: message.entry-icon;
+                                        size: 20px;
+                                        color: root.mine ? Theme.chat-on-accent : message.entry-missed ? Theme.danger : Theme.chat-accent;
+                                    }
                                 }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: message.entry-title;
+                                        color: !root.mine && message.entry-missed ? Theme.danger : root.fg;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    if message.entry-detail != "": Text {
+                                        text: message.entry-detail;
+                                        color: root.mine ? Theme.chat-on-accent : Theme.muted;
+                                        font-size: 13px;
+                                    }
+                                    if message.entry-note != "": Text {
+                                        text: message.entry-note;
+                                        color: root.mine ? Theme.chat-on-accent : Theme.muted;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            if message.entry-title == "" && message.files != "": Text {
+                                text: message.files;
+                                color: root.fg;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            if message.text != "" && message.entry-title == "": StyledText {
+                                text: message.rich;
+                                default-color: message.warning != "" && message.status == "" && message.text == "" ? Theme.muted : root.fg;
+                                link-color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                default-font-size: 16px * Theme.text-scale;
+                                selectable: true;
+                                accessible-role: text;
+                                accessible-label: message.text;
+                                link-clicked(link) => { root.action("link", link); }
+                            }
+                            if message.look: HorizontalLayout {
+                                alignment: start;
+                                padding-top: 4px;
                                 Text {
-                                    text: message.warning == "Not end-to-end encrypted" ? "not encrypted" : "old format";
+                                    text: "Tap to change yours";
+                                    color: root.mine ? Theme.chat-on-accent : Theme.chat-accent;
+                                    font-size: 13px;
+                                    accessible-role: button;
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.action("look", message.id); }
+                                    }
+                                }
+                            }
+                            if message.heir-id != "": Rectangle {
+                                background: root.mine ? #00000024 : Theme.panel-alt;
+                                border-radius: 10px;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: message.heir-title; color: root.fg; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+                                    // Selectable, to copy.
+                                    TextInput {
+                                        text: message.heir-id;
+                                        read-only: true;
+                                        color: root.fg;
+                                        font-family: "monospace";
+                                        font-size: 16px;
+                                        letter-spacing: 1px;
+                                    }
+                                    Text {
+                                        text: "With their username and password it opens their account and all their messages. Keep it somewhere safe.";
+                                        color: root.mine ? Theme.chat-on-accent : Theme.muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            if message.reactions.length > 0: HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                padding-top: 4px;
+                                for r in message.reactions: Rectangle {
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: root.mine ? #00000024 : r.mine ? Theme.chat-accent-soft : Theme.panel-alt;
+                                    border-width: 1px;
+                                    border-color: r.mine ? (root.mine ? Theme.chat-on-accent : Theme.chat-accent) : transparent;
+                                    accessible-role: button;
+                                    accessible-label: r.emoji + " " + r.count + (r.mine ? ", yours" : "");
+                                    accessible-action-default => { root.action("React:" + r.emoji, message.id); }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.action("React:" + r.emoji, message.id); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 7px;
+                                        padding-right: 7px;
+                                        spacing: 3px;
+                                        Text {
+                                            text: r.emoji;
+                                            font-family: Theme.emoji-font;
+                                            font-size: 14px;
+                                            vertical-alignment: center;
+                                        }
+                                        if r.count > 1: Text {
+                                            text: r.count;
+                                            color: root.fg;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 3px;
+                                padding-top: 1px;
+                                if message.warning != "": HorizontalLayout {
+                                    spacing: 2px;
+                                    Icon {
+                                        y: (parent.height - self.height) / 2;
+                                        text: Ic.lock-open-outline;
+                                        size: 11px;
+                                        color: root.meta;
+                                    }
+                                    Text {
+                                        text: message.warning == "Not end-to-end encrypted" ? "not encrypted" : "old format";
+                                        color: root.meta;
+                                        opacity: 0.75;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        accessible-label: message.warning;
+                                    }
+                                }
+                                if message.edited: Text {
+                                    text: "edited";
                                     color: root.meta;
                                     opacity: 0.75;
                                     font-size: 11px;
                                     vertical-alignment: center;
-                                    accessible-label: message.warning;
                                 }
-                            }
-                            if message.edited: Text {
-                                text: "edited";
-                                color: root.meta;
-                                opacity: 0.75;
-                                font-size: 11px;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: message.time;
-                                color: root.meta;
-                                opacity: 0.75;
-                                font-size: 11px;
-                                vertical-alignment: center;
-                            }
-                            if message.status == "failed": Text {
-                                text: "⚠ Not sent";
-                                color: root.meta;
-                                font-size: 11px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                            }
-                            if message.status == "sending": Icon {
-                                y: (parent.height - self.height) / 2;
-                                text: Ic.time-outline;
-                                size: 13px;
-                                color: root.meta;
-                                accessible-label: "sending";
-                            }
-                            if message.status == "sent" || message.status == "read": Icon {
-                                y: (parent.height - self.height) / 2;
-                                text: message.status == "read" ? Ic.checkmark-done : Ic.checkmark;
-                                size: 14px;
-                                color: root.meta;
-                                accessible-label: message.status;
+                                Text {
+                                    text: message.time;
+                                    color: root.meta;
+                                    opacity: 0.75;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                if message.status == "failed": Text {
+                                    text: "⚠ Not sent";
+                                    color: root.meta;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                if message.status == "sending": Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    text: Ic.time-outline;
+                                    size: 13px;
+                                    color: root.meta;
+                                    accessible-label: "sending";
+                                }
+                                if message.status == "sent" || message.status == "read": Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    text: message.status == "read" ? Ic.checkmark-done : Ic.checkmark;
+                                    size: 14px;
+                                    color: root.meta;
+                                    accessible-label: message.status;
+                                }
                             }
                         }
                     }
                 }
             }
+            if !root.mine && row.has-hover: HoverReply { clicked => { root.action("Reply", message.id); } }
         }
     }
 }
@@ -2670,9 +2756,11 @@ component Bubble inherits VerticalLayout {
 component Dialog inherits Rectangle {
     in property <length> card-width: 420px;
     in property <length> spacing: 10px;
+    // The overlay shown again when this one closes ("": none).
+    in property <string> back-to;
     background: #00000073;
     TouchArea {
-        clicked => { Groups.overlay = ""; }
+        clicked => { Groups.overlay = root.back-to; }
     }
     card := Rectangle {
         width: min(root.card-width, root.width - 48px);
@@ -2709,26 +2797,126 @@ component Note inherits Text {
     font-size: 13px;
 }
 
+// A safety code (features/chat/safety-code.tsx): the digits or their QR
+// code, and the other's QR code read with the camera.
 component SafetyDialog inherits Dialog {
-    Heading { text: "Safety code with @" + Groups.peer; }
-    Text {
-        text: Groups.safety-code;
-        color: Theme.text;
-        font-size: 20px;
-        font-family: "monospace";
+    card-width: 380px;
+    spacing: 14px;
+    back-to: Safety.member != "" ? "group" : "";
+    Rectangle {
+        width: 46px;
+        height: 46px;
+        border-radius: 23px;
+        background: Theme.accent-soft;
+        Icon {
+            text: Safety.changed ? Ic.warning-outline : Ic.shield-checkmark-outline;
+            size: 24px;
+            color: Safety.changed ? Theme.danger : Theme.accent;
+        }
+    }
+    Heading { text: "Safety code with @" + Safety.peer; }
+    if !Safety.qr-shown: Rectangle {
+        border-radius: 12px;
+        background: Theme.panel-alt;
+        VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            for line in Safety.lines: Text {
+                text: line;
+                color: Theme.text;
+                font-size: 18px;
+                font-family: "monospace";
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    if Safety.qr-shown: HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 200px;
+            height: 200px;
+            background: white;
+            border-radius: 8px;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: Safety.qr;
+                image-rendering: pixelated;
+                accessible-role: image;
+                accessible-label: "The safety code as a QR code";
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        PrimaryButton {
+            variant: "secondary";
+            icon: Ic.qr-code-outline;
+            text: Safety.qr-shown ? "Show digits" : "Show QR";
+            clicked => { Safety.qr-shown = !Safety.qr-shown; }
+        }
+        PrimaryButton {
+            variant: "secondary";
+            icon: Ic.scan-outline;
+            text: Safety.scanning ? "Stop the camera" : "Scan theirs";
+            clicked => {
+                if Safety.scanning {
+                    Safety.stop-scan();
+                } else {
+                    Safety.scan();
+                }
+            }
+        }
+    }
+    if Safety.scanning: Rectangle {
+        height: 200px;
+        border-radius: 12px;
+        clip: true;
+        background: #000;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Safety.camera;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: "The camera's picture: hold @" + Safety.peer + "'s safety code in front of it";
+        }
+    }
+    if Safety.notice != "": Note { text: Safety.notice; }
+    if Safety.scanned == "same": Text {
+        text: "✓ The codes are the same: the keys were not swapped.";
+        color: Theme.online;
+        font-size: 14px;
         wrap: word-wrap;
-        horizontal-alignment: center;
     }
-    Note {
-        text: "Compare it with the code @" + Groups.peer + " sees for this chat, in person or over another app. If both are the same, your messages are readable only by the two of you.";
-    }
-    if Groups.key-changed: Note {
-        text: "The security key of @" + Groups.peer + " has changed. That happens when they set up encryption again, but it can also mean someone is trying to read the chat. Write only after you have compared the codes.";
+    if Safety.scanned == "different": Text {
+        text: "✕ The codes differ. Make sure you scanned @" + Safety.peer + "'s code for this chat; if it is, someone may be reading along.";
         color: Theme.danger;
+        font-size: 14px;
+        wrap: word-wrap;
     }
-    if Groups.key-changed: PrimaryButton {
+    Text {
+        text: "Compare it with the code @" + Safety.peer + " sees for this chat, in person or over another app, or scan each other's QR code of it. If both are the same, your messages are readable only by the two of you.";
+        color: Theme.text-soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+    if Safety.changed: Text {
+        text: "The security key of @" + Safety.peer + " has changed. That happens when they set up encryption again, but it can also mean someone is trying to read the chat. Write only after you have compared the codes.";
+        color: Theme.danger;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+    if Safety.changed && Safety.scanned != "different": PrimaryButton {
         text: "The codes are the same";
-        clicked => { Groups.accept-key(); }
+        clicked => { Safety.accept(); }
+    }
+    PrimaryButton {
+        variant: "secondary";
+        text: "Close";
+        clicked => { Groups.overlay = root.back-to; }
     }
 }
 
@@ -2861,7 +3049,7 @@ component MemberRow inherits VerticalLayout {
     in property <MemberItem> member;
     in property <bool> open;
     callback toggled();
-    property <bool> can-role: Groups.owner && !root.member.me && root.member.role != "owner";
+    property <bool> can-role: Groups.owner && !root.member.me && root.member.role != "owner" && !Groups.room;
     property <bool> can-remove: Groups.can-manage && !root.member.me && root.member.role != "owner"
         && (Groups.owner || root.member.role == "member");
     Rectangle {
@@ -2872,7 +3060,7 @@ component MemberRow inherits VerticalLayout {
         accessible-label: "@" + root.member.name;
         accessible-action-default => { root.toggled(); }
         touch := TouchArea {
-            mouse-cursor: root.member.me || !(root.can-role || root.can-remove) ? MouseCursor.default : MouseCursor.pointer;
+            mouse-cursor: root.member.me || (Groups.room && !root.can-remove) ? MouseCursor.default : MouseCursor.pointer;
             clicked => { root.toggled(); }
         }
         HorizontalLayout {
@@ -2883,6 +3071,8 @@ component MemberRow inherits VerticalLayout {
                 y: (parent.height - self.height) / 2;
                 size: 36px;
                 name: root.member.initial;
+                has-picture: root.member.avatar-id != "";
+                picture: Avatars.image-of(root.member.avatar-id, Avatars.generation);
                 online: root.member.online;
                 ring: Theme.panel;
             }
@@ -2905,6 +3095,16 @@ component MemberRow inherits VerticalLayout {
     }
     if root.open: VerticalLayout {
         padding-left: 46px;
+        if !Groups.room: GroupAction {
+            icon: Ic.chatbubble-outline;
+            text: "Message";
+            clicked => { Groups.message-member(root.member.name); }
+        }
+        if !Groups.room && root.member.has-key: GroupAction {
+            icon: Ic.shield-checkmark-outline;
+            text: "Safety code";
+            clicked => { Groups.member-safety(root.member.id); }
+        }
         if root.can-role: GroupAction {
             icon: Ic.star-outline;
             text: root.member.role == "admin" ? "Remove admin" : "Make admin";
@@ -3073,17 +3273,62 @@ component JoinDialog inherits Dialog {
     }
 }
 
+// "Add photo", "Remove" under the group's picture.
+component PhotoLink inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: label.preferred-width;
+    height: 24px;
+    opacity: root.enabled ? (touch.pressed ? 0.7 : 1) : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+    label := Text {
+        text: root.text;
+        color: root.danger ? Theme.danger : Theme.accent;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
 component GroupDialog inherits Dialog {
     card-width: 420px;
     spacing: 14px;
     property <string> name: Groups.group-name;
     property <string> newcomer;
     property <string> selected;
-    HorizontalLayout {
-        alignment: center;
-        Avatar {
-            size: 72px;
-            icon: Groups.room ? Ic.chatbubbles-outline : Ic.people;
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            Avatar {
+                size: 72px;
+                icon: Groups.room ? Ic.chatbubbles-outline : Ic.people;
+                has-picture: Groups.photo-id != "";
+                picture: Avatars.image-of(Groups.photo-id, Avatars.generation);
+            }
+        }
+        if Groups.can-manage && !Groups.room: HorizontalLayout {
+            alignment: center;
+            spacing: 16px;
+            PhotoLink {
+                text: Groups.photo-id != "" ? "Change photo" : "Add photo";
+                enabled: !Groups.busy;
+                clicked => { Groups.change-photo(); }
+            }
+            if Groups.photo-id != "": PhotoLink {
+                text: "Remove";
+                danger: true;
+                enabled: !Groups.busy;
+                clicked => { Groups.remove-photo(); }
+            }
         }
     }
     if Groups.can-manage && !Groups.room: HorizontalLayout {
@@ -3173,6 +3418,12 @@ component GroupDialog inherits Dialog {
             text: Groups.room ? "Leave the room" : "Leave group";
             danger: true;
             clicked => { Groups.leave(); }
+        }
+        if Groups.owner && !Groups.room: GroupAction {
+            icon: Ic.trash-outline;
+            text: "Delete group";
+            danger: true;
+            clicked => { Groups.delete-group(); }
         }
     }
 }
@@ -3462,6 +3713,94 @@ component SettingsGroup inherits VerticalLayout {
     }
 }
 
+
+// A person in Settings → Recovery through friends: picture, @name and a
+// line under it.
+component RecoveryPerson inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> initial;
+    in property <string> avatar-id;
+    in property <string> detail;
+    min-height: 56px;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 12px;
+    Avatar {
+        y: (parent.height - self.height) / 2;
+        size: 36px;
+        name: root.initial;
+        has-picture: root.avatar-id != "";
+        picture: Avatars.image-of(root.avatar-id, Avatars.generation);
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: root.name;
+            color: Theme.text;
+            font-size: 15px;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: Theme.muted;
+            font-size: 13px;
+        }
+    }
+}
+
+// The friends whose share this account keeps, and their requests.
+component GuardedFriends inherits SettingsGroup {
+    title: "YOU ARE A GUARDIAN FOR";
+    footer: "Approve only after you have heard the code from your friend themselves, by voice or face to face, never from a text message: someone with their password could be pretending.";
+    for friend[i] in Recovery.friends: VerticalLayout {
+        property <string> typed;
+        if i > 0: Rectangle { height: 1px; background: Theme.line; }
+        RecoveryPerson {
+            name: friend.title;
+            initial: friend.initial;
+            avatar-id: friend.avatar-id;
+            detail: friend.detail;
+        }
+        if friend.text != "": VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 16px;
+            spacing: 12px;
+            Text {
+                text: friend.text;
+                color: friend.approved ? Theme.accent : Theme.text;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            if friend.asking: VerticalLayout {
+                spacing: 6px;
+                Text { text: "The code they read you"; color: Theme.muted; font-size: 13px; }
+                Input {
+                    height: 48px;
+                    placeholder-text: "123 456";
+                    text <=> typed;
+                    accessible-label: "The code they read you";
+                    accepted => { Recovery.approve(friend.setup-id, typed); }
+                }
+            }
+            if friend.asking && Recovery.friend-notice != "": Text {
+                text: Recovery.friend-notice;
+                color: Theme.danger;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if friend.asking: PrimaryButton {
+                icon: Ic.checkmark;
+                text: "Approve";
+                enabled: typed.character-count >= 6;
+                clicked => { Recovery.approve(friend.setup-id, typed); }
+            }
+        }
+    }
+}
 
 component SettingsDivider inherits Rectangle {
     height: 1px;
@@ -3964,7 +4303,10 @@ component SettingsPane inherits Rectangle {
     property <string> lock-editing;
     callback lock();
     background: Theme.bg;
-    init => { Prefs.page = ""; }
+    init => {
+        Prefs.page = Prefs.start-page;
+        Prefs.start-page = "";
+    }
     // Each page opens at its top.
     property <string> page: Prefs.page;
     changed page => { scroller.content-y = 0; }
@@ -4267,10 +4609,11 @@ component SettingsPane inherits Rectangle {
                                             padding: 3px;
                                             spacing: 3px;
                                             for option in [
-                                                { dark: false, label: "Light", icon: Ic.sunny-outline },
-                                                { dark: true, label: "Dark", icon: Ic.moon-outline },
-                                            ]: Rectangle {
-                                                property <bool> picked: Theme.dark == option.dark;
+                                                { mode: "system", label: "System", icon: Ic.phone-portrait-outline },
+                                                { mode: "light", label: "Light", icon: Ic.sunny-outline },
+                                                { mode: "dark", label: "Dark", icon: Ic.moon-outline },
+                                            ]: chip := Rectangle {
+                                                property <bool> picked: Theme.mode == option.mode;
                                                 border-radius: 10px;
                                                 background: self.picked ? Theme.panel : transparent;
                                                 drop-shadow-blur: self.picked ? 4px : 0;
@@ -4283,7 +4626,7 @@ component SettingsPane inherits Rectangle {
                                                     mouse-cursor: pointer;
                                                     clicked => {
                                                         if (!parent.picked) {
-                                                            root.toggle-theme();
+                                                            Prefs.set-theme(option.mode);
                                                         }
                                                     }
                                                 }
@@ -4294,11 +4637,11 @@ component SettingsPane inherits Rectangle {
                                                         y: (parent.height - self.height) / 2;
                                                         text: option.icon;
                                                         size: 16px;
-                                                        color: Theme.dark == option.dark ? Theme.accent : Theme.muted;
+                                                        color: chip.picked ? Theme.accent : Theme.muted;
                                                     }
                                                     Text {
                                                         text: option.label;
-                                                        color: Theme.dark == option.dark ? Theme.text : Theme.muted;
+                                                        color: chip.picked ? Theme.text : Theme.muted;
                                                         font-size: 14px;
                                                         font-weight: 600;
                                                         vertical-alignment: center;
@@ -4809,73 +5152,181 @@ component SettingsPane inherits Rectangle {
                             spacing: 22px;
                             alignment: start;
                             SettingsGroup {
-                                title: "RECOVERY THROUGH FRIENDS";
+                                footer: "If you lose your OstrichID, friends you trust can give it back to you. It is split here into shares, one for each of them, encrypted so that only they can open theirs; the server and any one friend learn nothing. To get back in, you ask from a new device with your username and password, a few of them check a code with you by voice, and after a day (in which your devices can stop it) you log in and get a new OstrichID.";
+                                VerticalLayout {
+                                    padding: 16px;
+                                    Text {
+                                        text: Recovery.loaded ? Recovery.summary : "…";
+                                        color: !Recovery.loaded ? Theme.muted : Recovery.on ? Theme.text : Theme.text-soft;
+                                        font-size: 15px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            for request in Recovery.requests: SettingsGroup {
+                                title: "SOMEONE IS RECOVERING YOUR ACCOUNT";
                                 VerticalLayout {
                                     padding: 16px;
                                     spacing: 12px;
-                                    alignment: start;
-                                    Note { text: "If you lose your OstrichID, guardians you trust can give it back: it is split among them, and only enough of them together can rebuild it. " + Recovery.summary; }
-                                    for request in Recovery.requests: VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: request.text; color: Theme.danger; wrap: word-wrap; }
-                                        HorizontalLayout {
-                                            alignment: start;
-                                            SmallButton { text: "It's not me"; clicked => { Recovery.not-me(request.id); } }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon {
+                                            text: Ic.warning-outline;
+                                            size: 22px;
+                                            color: Theme.danger;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: request.text;
+                                            color: Theme.text;
+                                            font-size: 15px;
+                                            wrap: word-wrap;
                                         }
                                     }
-                                    if Recovery.candidates.length > 0: Text {
-                                        text: "Choose " + 2 + " to " + 10 + " guardians among your chats:";
-                                        color: Theme.text;
+                                    PrimaryButton {
+                                        variant: "danger";
+                                        icon: Ic.close-circle-outline;
+                                        text: "It's not me: cancel it";
+                                        clicked => { Recovery.not-me(request.id); }
                                     }
-                                    VerticalLayout {
-                                        spacing: 4px;
-                                        alignment: start;
-                                        for person in Recovery.candidates: HorizontalLayout {
-                                            alignment: start;
-                                            Chip {
-                                                text: person.title;
-                                                selected: person.picked;
-                                                clicked => { Recovery.toggle(person.id); }
+                                }
+                            }
+                            if Recovery.friends-first && Recovery.friends.length > 0: GuardedFriends { }
+                            if Recovery.loaded && Recovery.on && !Recovery.editing: SettingsGroup {
+                                title: "YOUR GUARDIANS";
+                                footer: "Any " + Recovery.needed + " of them together can help you back in; fewer cannot.";
+                                for guardian[i] in Recovery.guardians: VerticalLayout {
+                                    if i > 0: SettingsDivider { }
+                                    RecoveryPerson {
+                                        name: guardian.title;
+                                        initial: guardian.initial;
+                                        avatar-id: guardian.avatar-id;
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+                                SettingsRow {
+                                    icon: Ic.people-outline;
+                                    text: "Change guardians";
+                                    clicked => {
+                                        Recovery.notice = "";
+                                        Recovery.editing = true;
+                                    }
+                                }
+                                SettingsDivider { }
+                                remove-row := SettingsRow {
+                                    property <bool> confirm;
+                                    icon: Ic.trash-outline;
+                                    text: self.confirm ? "Tap again: remove all guardians" : "Remove guardians";
+                                    danger: true;
+                                    clicked => {
+                                        if self.confirm {
+                                            self.confirm = false;
+                                            Recovery.remove();
+                                        } else {
+                                            self.confirm = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if Recovery.loaded && (!Recovery.on || Recovery.editing): SettingsGroup {
+                                title: "CHOOSE 2 TO 10 GUARDIANS";
+                                footer: "People you have a chat with. Choose friends who know your voice and will not all lose their phones at once; they are told they were chosen.";
+                                if Recovery.candidates.length == 0: VerticalLayout {
+                                    padding: 16px;
+                                    Text {
+                                        text: "Start chats with a few friends first.";
+                                        color: Theme.muted;
+                                        font-size: 15px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                for person[i] in Recovery.candidates: VerticalLayout {
+                                    if i > 0: SettingsDivider { }
+                                    Rectangle {
+                                        background: guardian-touch.has-hover ? Theme.hover : transparent;
+                                        accessible-role: checkbox;
+                                        accessible-checked: person.picked;
+                                        accessible-label: person.title;
+                                        accessible-action-default => { Recovery.toggle(person.id); }
+                                        guardian-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { Recovery.toggle(person.id); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-right: 16px;
+                                            RecoveryPerson {
+                                                horizontal-stretch: 1;
+                                                name: person.title;
+                                                initial: person.initial;
+                                                avatar-id: person.avatar-id;
+                                            }
+                                            Icon {
+                                                y: (parent.height - self.height) / 2;
+                                                text: person.picked ? Ic.checkmark-circle : Ic.ellipse-outline;
+                                                size: 24px;
+                                                color: person.picked ? Theme.accent : Theme.muted;
                                             }
                                         }
                                     }
-                                    if Recovery.picked >= 2: HorizontalLayout {
-                                        spacing: 8px;
-                                        alignment: start;
-                                        Text { text: "Needed to give it back:"; color: Theme.text; vertical-alignment: center; }
-                                        SpinBox {
-                                            width: 110px;
-                                            minimum: 2;
-                                            maximum: Recovery.picked;
-                                            value <=> Recovery.threshold;
-                                        }
-                                        Text { text: "of " + Recovery.picked; color: Theme.text; vertical-alignment: center; }
-                                    }
-                                    if Recovery.picked >= 2: Input {
-                                        placeholder-text: "Your OstrichID (it is not kept on this device)";
-                                        text <=> Recovery.ostrich-id;
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 16px;
-                                        alignment: start;
-                                        if Recovery.picked >= 2: SmallButton { text: "Save guardians"; clicked => { Recovery.save(Recovery.ostrich-id, Recovery.threshold); } }
-                                        if Recovery.summary != "No guardians yet.": SmallButton { text: "Remove guardians"; clicked => { Recovery.remove(); } }
-                                    }
-                                    if Recovery.friends.length > 0: Text { text: "Friends you are a guardian for"; color: Theme.text; }
-                                    for friend in Recovery.friends: VerticalLayout {
-                                        spacing: 4px;
-                                        property <string> typed;
-                                        Text { text: friend.title; color: Theme.text; font-weight: 600; }
-                                        Text { text: friend.text; color: friend.asking ? Theme.danger : Theme.text-soft; wrap: word-wrap; }
-                                        if friend.asking: HorizontalLayout {
-                                            spacing: 8px;
-                                            Input { placeholder-text: "The code on their screen"; text <=> typed; }
-                                            SmallButton { text: "Approve"; clicked => { Recovery.approve(friend.setup-id, typed); } }
-                                        }
-                                    }
-                                    if Recovery.notice != "": Note { text: Recovery.notice; }
                                 }
                             }
+                            if Recovery.loaded && (!Recovery.on || Recovery.editing) && Recovery.picked >= 2: SettingsGroup {
+                                title: "HOW MANY ARE NEEDED";
+                                footer: "More are safer against friends who team up; fewer still work if some lose their phones or cannot be reached.";
+                                HorizontalLayout {
+                                    padding: 16px;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    for n in Recovery.picked - 1: Chip {
+                                        text: (n + 2) + " of " + Recovery.picked;
+                                        selected: Recovery.threshold == n + 2;
+                                        clicked => { Recovery.threshold = n + 2; }
+                                    }
+                                }
+                            }
+                            if Recovery.loaded && (!Recovery.on || Recovery.editing): SettingsGroup {
+                                footer: "Your OstrichID is not kept on this device, so it is needed to split it. Only the shares, encrypted, leave the device.";
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Your OstrichID"; color: Theme.muted; font-size: 13px; }
+                                        Input {
+                                            height: 48px;
+                                            placeholder-text: "XXXX-XXXX-XXXX-XXXX-XXXX";
+                                            text <=> Recovery.ostrich-id;
+                                            accessible-label: "Your OstrichID";
+                                            accepted => {
+                                                if Recovery.picked >= 2 && Recovery.ostrich-id != "" {
+                                                    Recovery.save(Recovery.ostrich-id, Recovery.threshold);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if Recovery.notice != "": Text {
+                                        text: Recovery.notice;
+                                        color: Theme.danger;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    PrimaryButton {
+                                        icon: Ic.shield-checkmark-outline;
+                                        text: Recovery.on ? "Save the guardians" : "Turn on";
+                                        enabled: Recovery.picked >= 2 && Recovery.ostrich-id != "";
+                                        clicked => { Recovery.save(Recovery.ostrich-id, Recovery.threshold); }
+                                    }
+                                    if Recovery.on: PrimaryButton {
+                                        variant: "secondary";
+                                        text: "Cancel";
+                                        clicked => {
+                                            Recovery.notice = "";
+                                            Recovery.editing = false;
+                                        }
+                                    }
+                                }
+                            }
+                            if !Recovery.friends-first && Recovery.friends.length > 0: GuardedFriends { }
                         }
                         if Prefs.page == "disappear": VerticalLayout {
                             spacing: 22px;
@@ -5753,6 +6204,52 @@ component ChatScreen inherits Rectangle {
                 width: clamp(root.width * 0.32, 300px, 400px);
                 background: Theme.surface;
                 VerticalLayout {
+                    // Over the list (features/recovery/recovery.tsx RecoveryBanner).
+                    if Recovery.banner != "" && Recovery.dismissed != Recovery.banner-key: HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        Rectangle {
+                            background: Recovery.banner-danger ? Theme.danger.transparentize(0.86) : Theme.accent-soft;
+                            border-radius: 12px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 10px;
+                                Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    text: Recovery.banner-danger ? Ic.warning-outline
+                                        : Recovery.banner-key == "again" ? Ic.shield-checkmark-outline : Ic.people-outline;
+                                    size: 18px;
+                                    color: Recovery.banner-danger ? Theme.danger : Theme.accent;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: Recovery.banner;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    accessible-role: button;
+                                    accessible-action-default => { Prefs.open(); Prefs.page = "recovery"; Prefs.start-page = "recovery"; Groups.overlay = "settings"; }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Prefs.open(); Prefs.page = "recovery"; Prefs.start-page = "recovery"; Groups.overlay = "settings"; }
+                                    }
+                                }
+                                IconButton {
+                                    y: (parent.height - self.height) / 2;
+                                    icon: Ic.close;
+                                    label: "Close";
+                                    size: 18px;
+                                    tint: Theme.muted;
+                                    clicked => { Recovery.dismissed = Recovery.banner-key; }
+                                }
+                            }
+                        }
+                    }
                     // Over the list (features/disappear/disappear.tsx DisappearBanner).
                     if Disappear.banner != "": HorizontalLayout {
                         padding-left: 12px;
@@ -5782,7 +6279,7 @@ component ChatScreen inherits Rectangle {
                                     vertical-alignment: center;
                                     TouchArea {
                                         mouse-cursor: pointer;
-                                        clicked => { Prefs.open(); Prefs.page = "disappear"; Groups.overlay = "settings"; }
+                                        clicked => { Prefs.open(); Prefs.page = "disappear"; Prefs.start-page = "disappear"; Groups.overlay = "settings"; }
                                     }
                                 }
                                 IconButton {
@@ -6370,7 +6867,7 @@ component ChatScreen inherits Rectangle {
                         }
                         if Talk.replying != "" && root.editing == "": ComposerBar {
                             icon: Ic.arrow-undo;
-                            title: "Reply";
+                            title: Talk.replying-title;
                             detail: Talk.replying;
                             close-label: "Cancel reply";
                             close => { Talk.cancel-reply(); }

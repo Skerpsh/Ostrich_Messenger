@@ -102,7 +102,7 @@ impl Controller {
         // The theme and the look came over after the window was drawn.
         let c = self.clone();
         self.ui(move |w| {
-            super::set_dark(w, c.store.read_string(THEME_KEY).as_deref() != Some("light"));
+            super::show_theme(w, &c.theme_mode());
             c.apply_prefs(w);
         });
         true

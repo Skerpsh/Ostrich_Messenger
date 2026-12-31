@@ -182,6 +182,7 @@ impl FakeData {
                     .map(|g| RecoveryPerson {
                         id: g.id.clone(),
                         username: g.username.clone(),
+                        ..Default::default()
                     })
                     .collect();
                 guardians.sort_by(|a, b| a.username.cmp(&b.username));

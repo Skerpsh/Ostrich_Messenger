@@ -31,8 +31,12 @@ struct SavedRecovery {
     new_id: Option<String>,
 }
 
+/// Set once the account was recovered on this device, until guardians are
+/// chosen again (features/recovery/saved.ts).
+pub(super) const RECOVERED_KEY: &str = "ostrich-recovered";
+
 fn when(iso: &str) -> String {
-    view::date_time(iso)
+    ostrich_core::show::full_date_time(iso)
 }
 
 impl Controller {
@@ -96,66 +100,128 @@ impl Controller {
         });
     }
 
+    /// Over the chats list (RecoveryBanner): someone is recovering the
+    /// account, a friend asks for help, or the guardians are to be chosen
+    /// again.
+    fn render_recovery_banner(&self) {
+        let recovered = self.store.read_string(RECOVERED_KEY).is_some();
+        let shown = {
+            let s = self.state.lock().unwrap();
+            let status = s.recovery_status.as_ref();
+            let asking = s.guarding.iter().find(|f| f.request.as_ref().is_some_and(|r| !r.approved));
+            if let Some(r) = status.and_then(|st| st.requests.first()) {
+                Some((
+                    format!("request:{}", r.id),
+                    true,
+                    format!(
+                        "Someone is recovering your account with your friends: they get in after {}. Not you? Tap to cancel it.",
+                        when(&r.ready_at)
+                    ),
+                ))
+            } else if let Some(f) = asking {
+                Some((
+                    format!("asking:{}", f.request.as_ref().map(|r| r.id.as_str()).unwrap_or_default()),
+                    false,
+                    format!(
+                        "@{} asks you to help recover their account. Tap to check their code.",
+                        f.owner.username
+                    ),
+                ))
+            } else if recovered && status.is_some_and(|st| st.setup.is_none()) {
+                Some((
+                    "again".to_owned(),
+                    false,
+                    "You have a new OstrichID, so your guardians were reset. Tap to choose them again.".to_owned(),
+                ))
+            } else {
+                None
+            }
+        };
+        self.ui(move |w| {
+            let r = w.global::<Recovery>();
+            let (key, danger, text) = shown.unwrap_or_default();
+            r.set_banner_key(key.into());
+            r.set_banner_danger(danger);
+            r.set_banner(text.into());
+        });
+    }
+
     fn recovery_notice(&self, text: String) {
         self.ui(move |w| w.global::<Recovery>().set_notice(text.into()));
     }
 
     fn show_recovery(&self, status: RecoveryStatus) {
+        if status.setup.is_some() {
+            let _ = self.store.remove(RECOVERED_KEY);
+        }
+        self.state.lock().unwrap().recovery_status = Some(status.clone());
+        self.render_recovery_banner();
         let summary = match &status.setup {
-            None => "No guardians yet.".to_owned(),
-            Some(s) => format!(
-                "Any {} of {}: {}.",
-                s.threshold,
-                s.guardians.len(),
-                s.guardians
-                    .iter()
-                    .map(|g| format!("@{}", g.username))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+            Some(setup) => format!(
+                "On: any {} of your {} guardians can help you back in.",
+                setup.threshold,
+                setup.guardians.len()
             ),
+            None => "Off: without your OstrichID, only a device that is logged in can let you in again.".to_owned(),
         };
+        let needed = status.setup.as_ref().map(|s| s.threshold.to_string()).unwrap_or_else(|| "?".into());
         let requests: Vec<RequestItem> = status
             .requests
             .iter()
             .map(|r| RequestItem {
                 id: r.id.clone().into(),
                 text: format!(
-                    "Someone with your password asked to recover your account at {}. Your guardians may give it back after {}. Code: {}.",
+                    "Asked on {} from {}, with your password. {} of {needed} guardians have approved; they can get in after {}. If it is not you, cancel it and change your password.",
                     when(&r.created_at),
+                    if r.client == "cli" { "the CLI" } else { r.client.as_str() },
+                    r.approvals,
                     when(&r.ready_at),
-                    recovery_code(&r.public_key).unwrap_or_default()
                 )
                 .into(),
             })
             .collect();
-        let guardians: Vec<String> = status
+        let person = |id: &str, username: &str, avatar_id: &str, picked: bool| ChatChoice {
+            id: id.into(),
+            title: format!("@{username}").into(),
+            initial: view::initial_of(username).into(),
+            avatar_id: avatar_id.into(),
+            picked,
+            ..Default::default()
+        };
+        let guardians: Vec<ChatChoice> = status
             .setup
-            .map(|s| s.guardians.into_iter().map(|g| g.id).collect())
+            .as_ref()
+            .map(|s| s.guardians.iter().map(|g| person(&g.id, &g.username, &g.avatar_id, true)).collect())
             .unwrap_or_default();
-        // The direct chats with a key: the people who can be guardians.
+        let threshold = status.setup.as_ref().map(|s| s.threshold).unwrap_or(0);
+        // People with a direct chat and a key: who can be guardians.
         let shown = self.shown_filter();
-        let candidates: Vec<ChatChoice> = {
+        let mut candidates: Vec<ChatChoice> = {
             let s = self.state.lock().unwrap();
             s.chats
                 .iter()
                 .filter(|c| c.kind == "direct" && !c.public_key.is_empty() && !c.user_id.is_empty())
                 .filter(|c| shown.as_ref().is_none_or(|d| d.shows(&c.id)))
-                .map(|c| ChatChoice {
-                    id: c.user_id.clone().into(),
-                    title: format!("@{}", c.username).into(),
-                    picked: guardians.contains(&c.user_id),
-                    ..Default::default()
+                .map(|c| {
+                    let picked = guardians.iter().any(|g| g.id == c.user_id.as_str());
+                    person(&c.user_id, &c.username, c.avatar_id.as_deref().unwrap_or_default(), picked)
                 })
                 .collect()
         };
-        let picked = candidates.iter().filter(|c| c.picked).count() as i32;
+        candidates.sort_by_key(|c| c.title.to_lowercase());
+        let picked = candidates.iter().filter(|c| c.picked).count();
+        let on = status.setup.is_some();
         self.ui(move |w| {
             let r = w.global::<Recovery>();
+            r.set_loaded(true);
+            r.set_on(on);
             r.set_summary(summary.into());
             r.set_requests(ModelRc::new(VecModel::from(requests)));
+            r.set_guardians(ModelRc::new(VecModel::from(guardians)));
+            r.set_needed(threshold as i32);
             r.set_candidates(ModelRc::new(VecModel::from(candidates)));
-            r.set_picked(picked);
-            r.set_threshold(recovery_api::default_threshold(picked.max(0) as usize) as i32);
+            r.set_picked(picked as i32);
+            r.set_threshold(if on { threshold } else { recovery_api::default_threshold(picked) }.min(picked) as i32);
         });
     }
 
@@ -165,30 +231,46 @@ impl Controller {
             .map(|f| FriendItem {
                 setup_id: f.setup_id.clone().into(),
                 title: format!("@{}", f.owner.username).into(),
+                initial: view::initial_of(&f.owner.username).into(),
+                avatar_id: f.owner.avatar_id.clone().into(),
+                detail: format!("One of {} guardians; {} are needed", f.total, f.threshold).into(),
                 text: match &f.request {
-                    None => format!("You keep a share of their OstrichID ({} of {} needed).", f.threshold, f.total),
-                    Some(r) if r.approved => "You approved their request.".to_owned(),
+                    None => String::new(),
+                    Some(r) if r.approved => format!(
+                        "You approved their request of {}. They can get in after {}, once enough guardians have approved.",
+                        when(&r.created_at),
+                        when(&r.ready_at)
+                    ),
                     Some(r) => format!(
-                        "Asks to recover their account (since {}). Call them and ask for the code on their screen; approve only if it matches.",
-                        when(&r.created_at)
+                        "Asked on {} to recover their account. Call or meet @{} and ask them to read you the 6-digit code on their new device.",
+                        when(&r.created_at),
+                        f.owner.username
                     ),
                 }
                 .into(),
                 asking: f.request.as_ref().is_some_and(|r| !r.approved),
+                approved: f.request.as_ref().is_some_and(|r| r.approved),
             })
             .collect();
+        let asked = friends.iter().any(|f| f.request.is_some());
         self.state.lock().unwrap().guarding = friends;
-        self.ui(move |w| w.global::<Recovery>().set_friends(ModelRc::new(VecModel::from(items))));
+        self.render_recovery_banner();
+        self.ui(move |w| {
+            let r = w.global::<Recovery>();
+            r.set_friends(ModelRc::new(VecModel::from(items)));
+            r.set_friends_first(asked);
+        });
     }
 
     fn toggle_guardian(&self, user_id: String) {
         self.ui(move |w| {
             let r = w.global::<Recovery>();
-            let list: Vec<ChatChoice> = r
-                .get_candidates()
-                .iter()
+            let list: Vec<ChatChoice> = r.get_candidates().iter().collect();
+            let count = list.iter().filter(|c| c.picked).count();
+            let list: Vec<ChatChoice> = list
+                .into_iter()
                 .map(|mut c| {
-                    if c.id == user_id.as_str() {
+                    if c.id == user_id.as_str() && (c.picked || count < recovery_api::MAX_GUARDIANS) {
                         c.picked = !c.picked;
                     }
                     c
@@ -248,6 +330,7 @@ impl Controller {
                 })
             }) {
                 self.recovery_notice(String::new());
+                self.ui(|w| w.global::<Recovery>().set_editing(false));
                 self.show_recovery(fake.recovery_status());
             }
             return;
@@ -267,6 +350,7 @@ impl Controller {
             match call(acc).await {
                 Ok(status) => {
                     c.recovery_notice(String::new());
+                    c.ui(|w| w.global::<Recovery>().set_editing(false));
                     c.show_recovery(status);
                 }
                 Err(e) => c.recovery_notice(error_text(&e)),
@@ -283,12 +367,15 @@ impl Controller {
         self.rt.spawn(async move {
             match acc.client.approve_recovery(&friend, &code, &acc.private_key, &acc.user_id).await {
                 Ok(()) => {
-                    c.recovery_notice(format!("You approved @{}'s request.", friend.owner.username));
+                    c.ui(|w| w.global::<Recovery>().set_friend_notice("".into()));
                     if let Ok(friends) = acc.client.guarding().await {
                         c.show_friends(friends);
                     }
                 }
-                Err(e) => c.recovery_notice(error_text(&e)),
+                Err(e) => {
+                    let t = error_text(&e);
+                    c.ui(move |w| w.global::<Recovery>().set_friend_notice(t.into()));
+                }
             }
         });
     }
@@ -495,6 +582,7 @@ impl Controller {
             {
                 Ok(session) => {
                     let _ = c.store.remove(SAVED_KEY);
+                    let _ = c.store.write(RECOVERED_KEY, b"1");
                     c.state.lock().unwrap().recovery_round += 1;
                     // The new OstrichID shows once, as for a new account.
                     c.accept_session(anon, session);

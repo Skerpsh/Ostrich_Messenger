@@ -1,4 +1,4 @@
-//! Profile pictures: the contacts' in the chats list, loaded once each and
+//! Profile pictures and group photos: the contacts' in the chats list, loaded once each and
 //! kept in memory (on the UI thread), and the account's own, changed or
 //! removed in Settings.
 
@@ -44,7 +44,11 @@ impl Controller {
         let Some(acc) = self.client() else { return };
         let c = self.clone();
         self.rt.spawn(async move {
-            let Ok(bytes) = acc.client.avatar(&id).await else {
+            let fetched = match id.strip_prefix(crate::view::GROUP_PHOTO).and_then(|r| r.split_once(':')) {
+                Some((photo, key)) => acc.client.download_attachment(photo, key, "").await,
+                None => acc.client.avatar(&id).await,
+            };
+            let Ok(bytes) = fetched else {
                 // Asked again next time it is shown.
                 c.state.lock().unwrap().avatars_asked.remove(&id);
                 return;

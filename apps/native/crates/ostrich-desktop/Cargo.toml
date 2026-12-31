@@ -25,6 +25,8 @@ serde_json = "1"
 zeroize = "1"
 time = { version = "0.3", features = ["parsing", "formatting", "macros"] }
 notify-rust = "4"
+# The system's light or dark setting, for the "system" theme.
+dark-light = "3"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "symphonia-isomp4", "symphonia-aac"] }

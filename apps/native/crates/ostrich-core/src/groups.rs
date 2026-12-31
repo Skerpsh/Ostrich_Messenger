@@ -33,6 +33,9 @@ pub struct FoundUser {
     pub signing_key: String,
     #[serde(default)]
     pub is_developer: bool,
+    /// Their profile picture, "" for none.
+    #[serde(default, deserialize_with = "null_default")]
+    pub avatar_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -771,6 +774,15 @@ impl Client {
             name: name.to_owned(),
             ..info.clone()
         };
+        let body = json!({ "encrypted_info": group::encrypt_group_info(&info, key, chat.key_epoch, &chat.id) });
+        self.request::<Value>(Method::PUT, &format!("{}/info", chat_path(&chat.id)), Some(&body))
+            .await
+            .map(drop)
+    }
+
+    /// Sets the group's photo (an uploaded attachment), or takes it away.
+    pub async fn set_group_photo(&self, chat: &Chat, key: &[u8; 32], info: &GroupInfo, photo: Option<group::GroupPhoto>) -> Result<()> {
+        let info = GroupInfo { photo, ..info.clone() };
         let body = json!({ "encrypted_info": group::encrypt_group_info(&info, key, chat.key_epoch, &chat.id) });
         self.request::<Value>(Method::PUT, &format!("{}/info", chat_path(&chat.id)), Some(&body))
             .await

@@ -14,6 +14,7 @@ mod legacy;
 mod rich;
 mod rtc;
 mod secrets;
+mod system_theme;
 mod tones;
 mod tor;
 mod update;
@@ -43,6 +44,7 @@ fn main() -> Result<(), slint::PlatformError> {
         instance::Claim::First(listener) => Some(listener),
         instance::Claim::Alone => None,
     };
+    system_theme::start();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

@@ -145,6 +145,7 @@ impl Controller {
                             me: m.user.id == me,
                             online: m.online,
                             initial: crate::view::initial_of(&m.user.username).into(),
+                            ..Default::default()
                         })
                         .collect();
                     c.ui(move |w| w.global::<Groups>().set_members(ModelRc::new(VecModel::from(items))));

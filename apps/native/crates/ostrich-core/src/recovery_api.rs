@@ -25,6 +25,8 @@ pub struct RecoveryPerson {
     pub id: String,
     #[serde(default, deserialize_with = "null_default")]
     pub username: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub avatar_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

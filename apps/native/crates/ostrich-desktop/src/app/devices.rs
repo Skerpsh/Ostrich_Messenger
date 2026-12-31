@@ -329,6 +329,7 @@ impl Controller {
                     let shown = text.clone();
                     found.ui(move |w| w.global::<Devices>().set_link_code(shown.into()));
                     found.check_code(text);
+                    true
                 },
             );
             match started {

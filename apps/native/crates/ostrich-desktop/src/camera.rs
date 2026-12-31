@@ -35,9 +35,9 @@ impl Capture {
         Self::start_with(preview, None)
     }
 
-    /// Turns the first camera on to read a QR code: `found` gets the first
-    /// code's text, once.
-    pub fn scan(preview: impl Fn(Picture) + Send + 'static, found: impl FnOnce(String) + Send + 'static) -> Result<Capture, String> {
+    /// Turns the first camera on to read a QR code: `found` gets each code's
+    /// text until it takes one (returns true).
+    pub fn scan(preview: impl Fn(Picture) + Send + 'static, found: impl FnMut(String) -> bool + Send + 'static) -> Result<Capture, String> {
         let mut found = Some(found);
         let mut last = std::time::Instant::now();
         let on_frame: OnFrame = Box::new(move |w, h, rgba| {
@@ -46,9 +46,10 @@ impl Capture {
             }
             last = std::time::Instant::now();
             if let Some(text) = read_qr(w, h, rgba)
-                && let Some(found) = found.take()
+                && let Some(take) = found.as_mut()
+                && take(text)
             {
-                found(text);
+                found = None;
             }
         });
         Self::start_with(preview, Some(on_frame))

@@ -75,6 +75,9 @@ pub enum Event {
     },
     /// "If I disappear" changed on another device, or a warning was sent.
     Disappear,
+    /// Recovery through friends changed: the account's guardians or
+    /// requests, or a friend's request to help.
+    Recovery,
     /// A contact's username or profile picture changed.
     Profile {
         user_id: String,
@@ -189,6 +192,7 @@ pub fn parse_event(text: &str) -> Option<Event> {
             version: crate::api::version_of(&value["updatedAt"]),
         },
         "disappear" => Event::Disappear,
+        "recovery" => Event::Recovery,
         "profile" => Event::Profile {
             user_id: raw.user_id,
             username: raw.username,

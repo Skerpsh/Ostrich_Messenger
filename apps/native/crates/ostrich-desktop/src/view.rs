@@ -25,6 +25,13 @@ pub fn initial_of(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A group photo as a picture id of Avatars: its attachment and key.
+pub fn group_photo_id(photo: &ostrich_core::group::GroupPhoto) -> String {
+    format!("{GROUP_PHOTO}{}:{}", photo.id, photo.key)
+}
+
+pub const GROUP_PHOTO: &str = "group-photo:";
+
 pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
     let title = chat_title(me, chat);
     let (prefix, preview) = match draft {
@@ -53,7 +60,14 @@ pub fn chat_item(me: &Me, chat: &Chat, draft: Option<&str>) -> ChatItem {
         ticks: ticks.into(),
         draft: draft.is_some(),
         mentioned: chat.unread_mentions > 0 && chat.unread_count > 0,
-        avatar_id: chat.avatar_id.clone().unwrap_or_default().into(),
+        avatar_id: match chat.kind.as_str() {
+            "group" => group_info(me, chat)
+                .and_then(|i| i.photo)
+                .map(|p| group_photo_id(&p))
+                .unwrap_or_default(),
+            _ => chat.avatar_id.clone().unwrap_or_default(),
+        }
+        .into(),
         time: chat
             .last_message
             .as_ref()

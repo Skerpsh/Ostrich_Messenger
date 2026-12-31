@@ -155,6 +155,7 @@ impl Controller {
                             icon: crate::icons::chat_icon(&c.kind).into(),
                             title: title.into(),
                             picked: picked(&c.id),
+                            ..Default::default()
                         }
                     })
                     .collect()

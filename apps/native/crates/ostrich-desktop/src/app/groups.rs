@@ -23,8 +23,6 @@ impl Controller {
         let c = self.clone();
         g.on_open_info(move || c.open_info());
         let c = self.clone();
-        g.on_accept_key(move || c.accept_key());
-        let c = self.clone();
         g.on_create_group(move |name, people| c.create_group(name.to_string(), people.to_string()));
         let c = self.clone();
         g.on_add_member(move |name| c.add_member(name.to_string()));
@@ -36,6 +34,23 @@ impl Controller {
         g.on_leave(move || c.leave_group());
         let c = self.clone();
         g.on_new_key(move || c.new_key());
+        let c = self.clone();
+        g.on_change_photo(move || c.change_group_photo());
+        let c = self.clone();
+        g.on_remove_photo(move || c.set_group_photo(None));
+        let c = self.clone();
+        g.on_delete_group(move || {
+            let id = c.state.lock().unwrap().open.clone();
+            if let Some(id) = id {
+                c.ui(|w| w.global::<Groups>().set_overlay("".into()));
+                c.chat_action("Delete".into(), id, false);
+            }
+        });
+        let c = self.clone();
+        g.on_message_member(move |name| {
+            c.ui(|w| w.global::<Groups>().set_overlay("".into()));
+            c.new_chat(name.to_string());
+        });
     }
 
     // --- known keys ---
@@ -54,18 +69,6 @@ impl Controller {
             (acc.user_id.clone(), serde_json::to_string(&s.known).unwrap_or_default())
         };
         let _ = self.store.write(&known_record(&user_id), json.as_bytes());
-    }
-
-    /// The other member compared the safety code: their keys are the ones.
-    fn accept_key(&self) {
-        {
-            let mut s = self.state.lock().unwrap();
-            let Some(chat) = s.open_chat().cloned() else { return };
-            s.known.accept(&chat.user_id, &chat.public_key, &chat.signing_key);
-        }
-        self.save_known();
-        self.ui(|w| w.global::<Groups>().set_overlay("".into()));
-        self.render_header();
     }
 
     // --- keys ---
@@ -156,6 +159,9 @@ impl Controller {
             Some("direct") => "safety",
             _ => return,
         };
+        if overlay == "safety" {
+            return self.show_safety(None);
+        }
         let room = kind.as_deref() == Some("room");
         self.ui(move |w| {
             let g = w.global::<Groups>();
@@ -177,7 +183,7 @@ impl Controller {
     }
 
     pub(super) fn render_group_panel(&self) {
-        let (name, members, can_manage, owner) = {
+        let (name, members, can_manage, owner, photo) = {
             let s = self.state.lock().unwrap();
             let (Some(me), Some(chat)) = (s.me(), s.open_chat()) else { return };
             if chat.kind != "group" {
@@ -193,10 +199,16 @@ impl Controller {
                     me: m.user.id == me.id,
                     online: m.online,
                     initial: view::initial_of(&m.user.username).into(),
+                    avatar_id: m.user.avatar_id.clone().into(),
+                    has_key: !m.user.public_key.is_empty(),
                 })
                 .collect();
             let owner = chat.role == "owner";
-            (view::chat_title(&me, chat), members, owner || chat.role == "admin", owner)
+            let photo = view::group_info(&me, chat)
+                .and_then(|i| i.photo)
+                .map(|p| view::group_photo_id(&p))
+                .unwrap_or_default();
+            (view::chat_title(&me, chat), members, owner || chat.role == "admin", owner, photo)
         };
         self.ui(move |w| {
             let g = w.global::<Groups>();
@@ -204,6 +216,7 @@ impl Controller {
             g.set_members(ModelRc::new(VecModel::from(members)));
             g.set_can_manage(can_manage);
             g.set_owner(owner);
+            g.set_photo_id(photo.into());
         });
     }
 
@@ -314,6 +327,52 @@ impl Controller {
         };
         self.group_change(move |acc, chat, _| async move {
             acc.client.rename_group(&chat, &key, &info, &name).await?;
+            Ok(None)
+        });
+    }
+
+    /// A picture chosen, made smaller (JPEG), uploaded encrypted and set as
+    /// the group's photo.
+    fn change_group_photo(&self) {
+        let Some(acc) = self.client() else { return };
+        let c = self.clone();
+        self.rt.spawn(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Group photo")
+                .add_filter("Pictures", &["jpg", "jpeg", "png", "webp"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let path = file.path().to_path_buf();
+            let error = |e: String| c.ui(move |w| w.global::<Groups>().set_error(e.into()));
+            let bytes = match tokio::task::spawn_blocking(move || super::looks::prepare_photo(path)).await {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(e)) => return error(e),
+                Err(_) => return,
+            };
+            c.ui(|w| w.global::<Groups>().set_busy(true));
+            match acc.client.upload_attachment(&bytes).await {
+                Ok(up) => c.set_group_photo(Some(ostrich_core::group::GroupPhoto {
+                    id: up.id,
+                    key: up.key,
+                    mime: "image/jpeg".into(),
+                })),
+                Err(e) => {
+                    c.ui(|w| w.global::<Groups>().set_busy(false));
+                    error(error_text(&e));
+                }
+            }
+        });
+    }
+
+    fn set_group_photo(&self, photo: Option<ostrich_core::group::GroupPhoto>) {
+        let Some((key, info)) = self.key_and_info() else {
+            return self.missing_key();
+        };
+        self.group_change(move |acc, chat, _| async move {
+            acc.client.set_group_photo(&chat, &key, &info, photo).await?;
             Ok(None)
         });
     }

@@ -20,6 +20,7 @@ mod picker;
 mod prefs;
 mod recovery;
 mod rooms;
+mod safety;
 mod search;
 mod server_view;
 mod settings;
@@ -139,6 +140,7 @@ struct State {
     /// Friends whose shares this account keeps; bumped to stop waiting for
     /// the guardians.
     guarding: Vec<ostrich_core::recovery_api::Guarding>,
+    recovery_status: Option<ostrich_core::recovery_api::RecoveryStatus>,
     recovery_round: u64,
     /// Sealed letters opened here (decoded, and as kept), those being
     /// opened, and a counter for the wait until the next one.
@@ -303,7 +305,17 @@ impl Controller {
     }
 
     fn wire(&self, w: &AppWindow) {
-        set_dark(w, self.store.read_string(THEME_KEY).as_deref() != Some("light"));
+        show_theme(w, &self.theme_mode());
+        let c = self.clone();
+        crate::system_theme::on_change(move || {
+            let c2 = c.clone();
+            c.ui(move |w| {
+                if w.global::<Theme>().get_mode() == "system" {
+                    set_dark(w, crate::system_theme::dark());
+                    c2.apply_look_now(w);
+                }
+            });
+        });
         w.set_version(crate::update::version().into());
 
         // Tor mode: saved, then the app starts again to connect the new way.
@@ -362,10 +374,13 @@ impl Controller {
         let c = self.clone();
         w.on_toggle_theme(move || c.toggle_theme());
         let c = self.clone();
+        w.global::<crate::Prefs>().on_set_theme(move |mode| c.set_theme(&mode));
+        let c = self.clone();
         w.on_logout(move || c.logout());
         let c = self.clone();
         w.on_lock(move || c.lock_now());
         self.wire_groups(w);
+        self.wire_safety(w);
         self.wire_settings(w);
         self.wire_account(w);
         self.wire_invites(w);
@@ -621,6 +636,8 @@ impl Controller {
         // Opened: "I'm here" (the days of "If I disappear" start again).
         self.state.lock().unwrap().alive_at = 0;
         self.alive();
+        // Someone recovering the account, or a friend asking: over the list.
+        self.load_recovery();
         let c = self.clone();
         self.rt.spawn(async move {
             let _ = acc.client.set_signing_key(&acc.private_key).await;
@@ -741,6 +758,7 @@ impl Controller {
         let _ = self.store.remove(ostrich_core::lock::DURESS_FAKE_KEY);
         self.secrets.remove(movein::PENDING_ID);
         self.forget_old_app();
+        let _ = self.store.remove(recovery::RECOVERED_KEY);
         self.forget_drafts();
         self.forget_cache();
         if let Some(acc) = &acc {
@@ -772,13 +790,27 @@ impl Controller {
         });
     }
 
+    /// The header's sun or moon: the other one of light and dark (leaving
+    /// "system"), as in the web app.
     fn toggle_theme(&self) {
         let Some(w) = self.window.upgrade() else { return };
-        let dark = !w.global::<Theme>().get_dark();
-        set_dark(&w, dark);
-        let _ = self.store.write(THEME_KEY, if dark { b"dark" } else { b"light" });
+        self.set_theme(if w.global::<Theme>().get_dark() { "light" } else { "dark" });
+    }
+
+    fn set_theme(&self, mode: &str) {
+        let Some(w) = self.window.upgrade() else { return };
+        let _ = self.store.write(THEME_KEY, mode.as_bytes());
+        show_theme(&w, mode);
         self.apply_look_now(&w);
         self.look_changed();
+    }
+
+    /// The theme picked on this device: "system" unless "light" or "dark".
+    pub(super) fn theme_mode(&self) -> String {
+        match self.store.read_string(THEME_KEY).as_deref() {
+            Some(mode @ ("light" | "dark")) => mode.to_owned(),
+            _ => "system".to_owned(),
+        }
     }
 
     // --- chats ---
@@ -913,7 +945,7 @@ impl Controller {
         });
     }
 
-    fn new_chat(&self, name: String) {
+    pub(super) fn new_chat(&self, name: String) {
         // A pasted invite or profile link.
         if let Some(link) = invites::parse_link(&name) {
             self.ui(|w| w.set_search("".into()));
@@ -1224,23 +1256,6 @@ impl Controller {
             } else {
                 (String::new(), false)
             };
-            let safety = if chat.kind == "direct" && !chat.public_key.is_empty() {
-                let own_public = crypto::public_key_of(me.private_key);
-                let code = if chat.signing_key.is_empty() {
-                    crypto::safety_code(&own_public, &chat.public_key)
-                } else {
-                    crypto::safety_code_v2(
-                        &own_public,
-                        &crypto::signing_key_of(me.private_key),
-                        &chat.public_key,
-                        &chat.signing_key,
-                    )
-                };
-                code.map(|groups| groups.chunks(4).map(|row| row.join(" ")).collect::<Vec<_>>().join("\n"))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
             let tone = if !typing.is_empty() && chat.kind != "room" {
                 "accent"
             } else if chat.kind == "direct" && chat.online {
@@ -1256,12 +1271,10 @@ impl Controller {
                 banner,
                 danger,
                 key_changed,
-                safety,
-                chat.username.clone(),
                 chat.kind == "direct",
             )
         };
-        let (title, subtitle, tone, item, banner, danger, key_changed, safety, peer, direct) = header;
+        let (title, subtitle, tone, item, banner, danger, key_changed, direct) = header;
         self.ui(move |w| {
             w.set_chat_title(title.into());
             w.set_chat_subtitle(subtitle.into());
@@ -1271,8 +1284,6 @@ impl Controller {
             g.set_banner(banner.into());
             g.set_banner_danger(danger);
             g.set_key_changed(key_changed);
-            g.set_safety_code(safety.into());
-            g.set_peer(peer.into());
             w.global::<crate::Call>().set_can_call(direct);
         });
         self.render_pinned();
@@ -1933,6 +1944,7 @@ impl Controller {
             }
             Event::Call(event) => self.call_event(event).await,
             Event::Disappear => self.load_disappear(),
+            Event::Recovery => self.load_recovery(),
             Event::SettingsChanged { version } => self.settings_changed(version).await,
             Event::Profile {
                 user_id,
@@ -1961,6 +1973,18 @@ const MAX_FOCUS_PAGES: u8 = 20;
 
 fn is_group_key_error<T>(result: &Result<T, ApiError>) -> bool {
     matches!(result, Err(ApiError::Server { code, .. }) if code == "group_key_changed" || code == "group_key_rotation_needed")
+}
+
+fn show_theme(w: &AppWindow, mode: &str) {
+    w.global::<Theme>().set_mode(mode.into());
+    set_dark(
+        w,
+        match mode {
+            "light" => false,
+            "dark" => true,
+            _ => crate::system_theme::dark(),
+        },
+    );
 }
 
 fn set_dark(w: &AppWindow, dark: bool) {

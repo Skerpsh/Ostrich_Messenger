@@ -196,6 +196,22 @@ pub fn date_time(rfc3339: &str) -> String {
         .unwrap_or_default()
 }
 
+/// With the year, as the apps' formatWhen: "01.01.2027 20:37".
+pub fn full_date_time(rfc3339: &str) -> String {
+    local_time(rfc3339)
+        .map(|t| {
+            format!(
+                "{:02}.{:02}.{} {:02}:{:02}",
+                t.day(),
+                u8::from(t.month()),
+                t.year(),
+                t.hour(),
+                t.minute()
+            )
+        })
+        .unwrap_or_default()
+}
+
 pub fn clock(rfc3339: &str) -> String {
     local_time(rfc3339)
         .map(|t| format!("{:02}:{:02}", t.hour(), t.minute()))
@@ -384,7 +400,7 @@ pub fn quote_text(me: &Me, chat: &Chat, id: &str, sender_id: &str, content: &str
             let p = me.letter(id, payload::decode_payload(&plain));
             let (text, line) = describe(&p, sender_id == me.id);
             let shown = if !p.text.trim().is_empty() {
-                p.text
+                crate::markup::plain(&p.text)
             } else if !p.attachments.is_empty() {
                 attachments_label(&p.attachments)
             } else if !line.is_empty() {
@@ -392,11 +408,17 @@ pub fn quote_text(me: &Me, chat: &Chat, id: &str, sender_id: &str, content: &str
             } else {
                 text
             };
-            shown.lines().next().unwrap_or_default().to_owned()
+            one_line(&shown)
         }
-        Decrypted::Plain(text) => text.lines().next().unwrap_or_default().to_owned(),
+        Decrypted::Plain(text) => one_line(&text),
         Decrypted::Failed => crypto::UNREADABLE.to_owned(),
     }
+}
+
+/// Text on one line, its runs of white space as one space (the apps'
+/// previewText).
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// One emoji's reactions to a message.
