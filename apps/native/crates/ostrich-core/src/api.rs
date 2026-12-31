@@ -11,8 +11,11 @@ use serde_json::{Value, json};
 
 use crate::crypto::{self, KeyMaterial, PrivateKey};
 
-/// Ostrich's own server.
-pub const DEFAULT_SERVER: &str = "https://ostrich-messenger.online";
+/// Ostrich's own server: its API, as the apps and the CLI have it.
+pub const DEFAULT_SERVER: &str = "https://api.ostrich-messenger.online";
+/// Ostrich's web app, where invite and profile links of the default server
+/// point.
+pub const DEFAULT_WEB: &str = "https://ostrich-messenger.online";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Message history (up to 500 messages, encrypted) fits easily.
@@ -994,5 +997,26 @@ pub(crate) fn version_of(value: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod default_server_tests {
+    /// The default addresses are the ones the other apps use: a build with
+    /// no OSTRICH_SERVER must talk to the API, not to the web app.
+    #[test]
+    fn same_addresses_as_the_other_apps() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+        let config = std::fs::read_to_string(format!("{root}/apps/mobile-web/src/api/config.ts")).unwrap();
+        assert!(
+            config.contains(&format!("\"{}\"", super::DEFAULT_SERVER)),
+            "apps/mobile-web/src/api/config.ts has another default API address"
+        );
+        let cli = std::fs::read_to_string(format!("{root}/apps/cli/api.go")).unwrap();
+        assert!(
+            cli.contains(&format!("\"{}\"", super::DEFAULT_SERVER)),
+            "the Go CLI has another default server"
+        );
+        assert_ne!(super::DEFAULT_SERVER, super::DEFAULT_WEB);
     }
 }

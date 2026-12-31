@@ -33,13 +33,11 @@ pub fn profile_link(server: &str, username: &str) -> String {
     format!("{}/chats/u/{name}", web_url(server))
 }
 
+/// Where links point: Ostrich's web app for its own server, the server's
+/// own address for another one.
 fn web_url(server: &str) -> &str {
     let server = server.trim_end_matches('/');
-    if server == api::DEFAULT_SERVER {
-        api::DEFAULT_SERVER
-    } else {
-        server
-    }
+    if server == api::DEFAULT_SERVER { api::DEFAULT_WEB } else { server }
 }
 
 impl Controller {
@@ -364,15 +362,15 @@ mod tests {
         assert_eq!(parse_link("anna"), None);
         assert_eq!(parse_link("https://example.com/other/u/anna"), None);
         assert_eq!(
-            invite_link("https://ostrich-messenger.online/", "t"),
+            invite_link("https://api.ostrich-messenger.online/", "t"),
             "https://ostrich-messenger.online/chats/join/t"
         );
         assert_eq!(invite_link("http://localhost:3000", "t"), "http://localhost:3000/chats/join/t");
         assert_eq!(
-            profile_link("https://ostrich-messenger.online", "anna.b"),
+            profile_link("https://api.ostrich-messenger.online", "anna.b"),
             "https://ostrich-messenger.online/chats/u/anna.b"
         );
-        let own = profile_link("https://ostrich-messenger.online", "anna_2");
+        let own = profile_link("https://api.ostrich-messenger.online", "anna_2");
         assert_eq!(parse_link(&own), Some(Link::User("anna_2".into())));
     }
 }

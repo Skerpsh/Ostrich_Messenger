@@ -417,7 +417,14 @@ impl Controller {
             self.ui(|w| w.set_screen("login".into()));
             return;
         };
-        let client = match Client::new(client_config(&saved.server)) {
+        // Builds before this one had the web app's address as the
+        // default server: a session saved with it is the API's.
+        let server = if saved.server.trim_end_matches('/') == api::DEFAULT_WEB {
+            api::DEFAULT_SERVER
+        } else {
+            saved.server.as_str()
+        };
+        let client = match Client::new(client_config(server)) {
             Ok(c) => c.with_token(&saved.token),
             Err(_) => return,
         };

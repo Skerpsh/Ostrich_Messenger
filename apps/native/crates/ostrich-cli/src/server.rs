@@ -2,12 +2,12 @@
 
 use std::sync::OnceLock;
 
-pub const DEFAULT_SERVER: &str = "https://api.ostrich-messenger.online";
+pub use ostrich_core::api::DEFAULT_SERVER;
 /// Where the default server used to be. Sessions, caches and the keyring's
 /// entry are named after the server, so they keep this name, or moving the
 /// server would log everyone out.
 const PREVIOUS_DEFAULT_SERVER: &str = "https://62.238.111.55.nip.io";
-const DEFAULT_WEB: &str = "https://ostrich-messenger.online";
+use ostrich_core::api::DEFAULT_WEB;
 
 /// The server: OSTRICH_SERVER, e.g. http://localhost:3000 for a local
 /// backend, or Ostrich's.
